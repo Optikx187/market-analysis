@@ -31,21 +31,41 @@ NOTIFICATION_GATEWAY_INTERNAL_TOKEN = os.environ.get(
     "NOTIFICATION_GATEWAY_INTERNAL_TOKEN",
     "",
 )
+INTERNAL_SERVICE_TOKEN = os.environ.get("INTERNAL_SERVICE_TOKEN", "")
 INTERNAL_SERVICE_AUTH_MODE = os.environ.get(
     "INTERNAL_SERVICE_AUTH_MODE",
     "development-disabled",
 )
 
 
+def configure_internal_service(
+    *,
+    portfolio_engine_url: str,
+    notification_gateway_token: str,
+    legacy_internal_service_token: str,
+    service_auth_mode: str,
+) -> None:
+    global PORTFOLIO_ENGINE_URL
+    global NOTIFICATION_GATEWAY_INTERNAL_TOKEN
+    global INTERNAL_SERVICE_TOKEN
+    global INTERNAL_SERVICE_AUTH_MODE
+
+    PORTFOLIO_ENGINE_URL = portfolio_engine_url
+    NOTIFICATION_GATEWAY_INTERNAL_TOKEN = notification_gateway_token
+    INTERNAL_SERVICE_TOKEN = legacy_internal_service_token
+    INTERNAL_SERVICE_AUTH_MODE = service_auth_mode
+
+
 def _internal_headers() -> dict[str, str]:
-    if (
-        INTERNAL_SERVICE_AUTH_MODE.strip().lower() == "development-disabled"
-        and not NOTIFICATION_GATEWAY_INTERNAL_TOKEN.strip()
-    ):
-        return {}
+    if INTERNAL_SERVICE_AUTH_MODE.strip().lower() == "development-disabled":
+        token = INTERNAL_SERVICE_TOKEN.strip()
+        if not token:
+            return {}
+    else:
+        token = NOTIFICATION_GATEWAY_INTERNAL_TOKEN
     return service_headers(
         "notification-gateway",
-        NOTIFICATION_GATEWAY_INTERNAL_TOKEN,
+        token,
     )
 
 _authorized_chat_id: Optional[str] = None

@@ -4,6 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
+import bot
 import credentials
 import main
 
@@ -81,6 +82,21 @@ def test_compatibility_mode_uses_legacy_distribution_token(
     assert captured["headers"] == {
         "X-Service-Identity": "notification-gateway",
         "X-Internal-Service-Token": "legacy-token",
+    }
+
+
+def test_bot_uses_settings_loaded_service_credentials() -> None:
+    bot.configure_internal_service(
+        portfolio_engine_url="http://configured-portfolio:8002",
+        notification_gateway_token="configured-scoped-token",
+        legacy_internal_service_token="configured-legacy-token",
+        service_auth_mode="required",
+    )
+
+    assert bot.PORTFOLIO_ENGINE_URL == "http://configured-portfolio:8002"
+    assert bot._internal_headers() == {
+        "X-Service-Identity": "notification-gateway",
+        "X-Internal-Service-Token": "configured-scoped-token",
     }
 
 

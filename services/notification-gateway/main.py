@@ -153,7 +153,15 @@ async def lifespan(app: FastAPI):
     bot_token = telegram.get("TELEGRAM_BOT_TOKEN")
     chat_id = telegram.get("TELEGRAM_CHAT_ID")
     if bot_token and chat_id:
-        from bot import start_telegram_bot
+        from bot import configure_internal_service, start_telegram_bot
+        configure_internal_service(
+            portfolio_engine_url=settings.PORTFOLIO_ENGINE_URL,
+            notification_gateway_token=(
+                settings.NOTIFICATION_GATEWAY_INTERNAL_TOKEN
+            ),
+            legacy_internal_service_token=settings.INTERNAL_SERVICE_TOKEN,
+            service_auth_mode=settings.INTERNAL_SERVICE_AUTH_MODE,
+        )
         _bot_task = asyncio.create_task(start_telegram_bot(bot_token, chat_id))
         logger.info("Telegram bot listener scheduled")
     yield
