@@ -1,7 +1,6 @@
 import pytest
-from pydantic import ValidationError
-
 from app.config import Settings
+from pydantic import ValidationError
 
 SANDBOX_ENDPOINTS = {
     "BINANCE_REST_URL": "https://binance.invalid/api/v3",
@@ -41,6 +40,35 @@ def test_allowed_origins_are_explicit() -> None:
         "https://market.lab.example",
         "https://admin.lab.example",
     ]
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["*", "https://market.lab.example/path", "file://market.lab.example"],
+)
+def test_allowed_origins_reject_wildcards_paths_and_unsafe_schemes(
+    value: str,
+) -> None:
+    with pytest.raises(ValueError, match="Invalid allowed origin"):
+        _ = Settings(
+            ALLOWED_ORIGINS=value,
+            _env_file=None,
+        ).allowed_origins
+
+
+def test_data_service_accepts_only_declared_callers() -> None:
+    configured = Settings(
+        EDGE_INTERNAL_TOKEN="edge",
+        QUANT_ENGINE_INTERNAL_TOKEN="quant",
+        PORTFOLIO_ENGINE_INTERNAL_TOKEN="portfolio",
+        _env_file=None,
+    )
+
+    assert configured.internal_allowed_callers == {
+        "edge": "edge",
+        "quant-engine": "quant",
+        "portfolio-engine": "portfolio",
+    }
 
 
 def test_postgresql_backend_requires_postgresql_url() -> None:

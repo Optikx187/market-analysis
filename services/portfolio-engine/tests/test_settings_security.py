@@ -279,6 +279,42 @@ def test_legacy_base64_rows_are_migrated_and_internal_access_is_token_protected(
     assert legacy_value not in migrated
 
 
+def test_required_mode_scopes_credential_distribution_to_consumers(
+    protected_settings_client: tuple[TestClient, Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, _ = protected_settings_client
+    data_token = "data-ingestion-service-token-value-0001"
+    monkeypatch.setattr(settings, "INTERNAL_SERVICE_AUTH_MODE", "required")
+    monkeypatch.setattr(settings, "DATA_INGESTION_INTERNAL_TOKEN", data_token)
+
+    edge = client.get(
+        "/internal/credentials/alpaca",
+        headers={
+            "X-Service-Identity": "edge",
+            "X-Internal-Service-Token": data_token,
+        },
+    )
+    wrong = client.get(
+        "/internal/credentials/alpaca",
+        headers={
+            "X-Service-Identity": "data-ingestion",
+            "X-Internal-Service-Token": "wrong",
+        },
+    )
+    authorized = client.get(
+        "/internal/credentials/alpaca",
+        headers={
+            "X-Service-Identity": "data-ingestion",
+            "X-Internal-Service-Token": data_token,
+        },
+    )
+
+    assert edge.status_code == 403
+    assert wrong.status_code == 401
+    assert authorized.status_code == 200
+
+
 def test_credential_save_fails_closed_without_external_keys(
     protected_settings_client: tuple[TestClient, Path],
     monkeypatch: pytest.MonkeyPatch,

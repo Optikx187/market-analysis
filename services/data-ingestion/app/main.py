@@ -29,6 +29,10 @@ from app.ingestion import (
     refresh_asset_data,
 )
 from app.migration_state import validate_schema
+from app.service_auth import (
+    ServiceBoundaryMiddleware,
+    validate_service_auth_configuration,
+)
 from app.models import Asset, AssetType, Candle, PriceAlert
 
 CRYPTO_NAMES_SET = set(CRYPTO_NAMES.keys())
@@ -292,6 +296,11 @@ async def _backfill_all_assets():
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    validate_service_auth_configuration(
+        mode=settings.INTERNAL_SERVICE_AUTH_MODE,
+        deployment_profile=settings.DEPLOYMENT_PROFILE,
+        allowed_callers=settings.internal_allowed_callers,
+    )
     await validate_schema()
     asyncio.create_task(initial_fetch())
     asyncio.create_task(_health_check_loop())
@@ -302,7 +311,19 @@ app = FastAPI(title="Data Ingestion Service", version="2.0.0", lifespan=lifespan
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.allowed_origins, allow_credentials=True,
-    allow_methods=["*"], allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=[
+        "Authorization",
+        "Content-Type",
+        "X-Live-Operator-Token",
+        "X-Settings-Operator-Token",
+    ],
+)
+app.add_middleware(
+    ServiceBoundaryMiddleware,
+    mode=settings.INTERNAL_SERVICE_AUTH_MODE,
+    allowed_callers=settings.internal_allowed_callers,
+    max_body_bytes=settings.INTERNAL_MAX_REQUEST_BODY_BYTES,
 )
 
 

@@ -58,6 +58,11 @@ if [ "$1" = "run" ] && [ "$2" = "--rm" ] && [ "$3" = "python:3.12-slim" ]; then
   cat <<'EOF'
 CREDENTIAL_ENCRYPTION_KEYS=mock-fernet-secret
 INTERNAL_SERVICE_TOKEN=mock-internal-secret
+EDGE_INTERNAL_TOKEN=mock-edge-secret
+DATA_INGESTION_INTERNAL_TOKEN=mock-data-secret
+QUANT_ENGINE_INTERNAL_TOKEN=mock-quant-secret
+PORTFOLIO_ENGINE_INTERNAL_TOKEN=mock-portfolio-secret
+NOTIFICATION_GATEWAY_INTERNAL_TOKEN=mock-notification-secret
 SETTINGS_OPERATOR_TOKEN=mock-settings-secret
 JWT_SECRET=mock-jwt-secret
 LIVE_OPERATOR_TOKEN=mock-live-secret
@@ -149,6 +154,23 @@ class ManageCommandTest(unittest.TestCase):
         self.assertIn("AUTH_ENABLED=true", env_contents)
         self.assertIn("CREDENTIAL_ENCRYPTION_KEYS=mock-fernet-secret", env_contents)
         self.assertIn("INTERNAL_SERVICE_TOKEN=mock-internal-secret", env_contents)
+        self.assertIn("EDGE_INTERNAL_TOKEN=mock-edge-secret", env_contents)
+        self.assertIn(
+            "DATA_INGESTION_INTERNAL_TOKEN=mock-data-secret",
+            env_contents,
+        )
+        self.assertIn(
+            "QUANT_ENGINE_INTERNAL_TOKEN=mock-quant-secret",
+            env_contents,
+        )
+        self.assertIn(
+            "PORTFOLIO_ENGINE_INTERNAL_TOKEN=mock-portfolio-secret",
+            env_contents,
+        )
+        self.assertIn(
+            "NOTIFICATION_GATEWAY_INTERNAL_TOKEN=mock-notification-secret",
+            env_contents,
+        )
         self.assertNotIn("mock-fernet-secret", result.stdout)
         self.assertNotIn("mock-internal-secret", result.stdout)
         self.assertEqual(stat.S_IMODE((self.temp_dir / ".env").stat().st_mode), 0o600)

@@ -22,9 +22,31 @@ from telegram.ext import (
     ContextTypes,
 )
 
+from service_auth import service_headers
+
 logger = logging.getLogger(__name__)
 
 PORTFOLIO_ENGINE_URL = os.environ.get("PORTFOLIO_ENGINE_URL", "http://portfolio-engine:8002")
+NOTIFICATION_GATEWAY_INTERNAL_TOKEN = os.environ.get(
+    "NOTIFICATION_GATEWAY_INTERNAL_TOKEN",
+    "",
+)
+INTERNAL_SERVICE_AUTH_MODE = os.environ.get(
+    "INTERNAL_SERVICE_AUTH_MODE",
+    "development-disabled",
+)
+
+
+def _internal_headers() -> dict[str, str]:
+    if (
+        INTERNAL_SERVICE_AUTH_MODE.strip().lower() == "development-disabled"
+        and not NOTIFICATION_GATEWAY_INTERNAL_TOKEN.strip()
+    ):
+        return {}
+    return service_headers(
+        "notification-gateway",
+        NOTIFICATION_GATEWAY_INTERNAL_TOKEN,
+    )
 
 _authorized_chat_id: Optional[str] = None
 
@@ -76,7 +98,10 @@ async def _submit_trade(
     if target_price is not None:
         payload["target_price"] = target_price
 
-    async with httpx.AsyncClient(timeout=10) as client:
+    async with httpx.AsyncClient(
+        timeout=10,
+        headers=_internal_headers(),
+    ) as client:
         resp = await client.post(
             f"{PORTFOLIO_ENGINE_URL}/api/trades/manual",
             json=payload,
@@ -174,7 +199,10 @@ async def _handle_trades(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     if not _check_authorized(update):
         return
     try:
-        async with httpx.AsyncClient(timeout=10) as client:
+        async with httpx.AsyncClient(
+            timeout=10,
+            headers=_internal_headers(),
+        ) as client:
             resp = await client.get(f"{PORTFOLIO_ENGINE_URL}/api/trades")
             resp.raise_for_status()
             trades = resp.json()

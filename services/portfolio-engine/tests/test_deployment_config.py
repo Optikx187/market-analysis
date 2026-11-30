@@ -1,7 +1,46 @@
 import pytest
+from app import main
+from app.config import Settings
 from pydantic import ValidationError
 
-from app.config import Settings
+
+@pytest.mark.parametrize("value", ["*", "https://market.lab.example/path"])
+def test_allowed_origins_reject_wildcards_and_paths(value: str) -> None:
+    with pytest.raises(ValueError, match="Invalid allowed origin"):
+        _ = Settings(
+            _env_file=None,
+            ALLOWED_ORIGINS=value,
+        ).allowed_origins
+
+
+def test_portfolio_service_accepts_declared_internal_callers() -> None:
+    settings = Settings(
+        _env_file=None,
+        EDGE_INTERNAL_TOKEN="edge",
+        DATA_INGESTION_INTERNAL_TOKEN="data",
+        QUANT_ENGINE_INTERNAL_TOKEN="quant",
+        NOTIFICATION_GATEWAY_INTERNAL_TOKEN="notification",
+    )
+
+    assert settings.internal_allowed_callers == {
+        "edge": "edge",
+        "data-ingestion": "data",
+        "quant-engine": "quant",
+        "notification-gateway": "notification",
+    }
+
+
+def test_portfolio_internal_calls_use_portfolio_identity(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    token = "portfolio-internal-token-value-0000001"
+    monkeypatch.setattr(main.settings, "INTERNAL_SERVICE_AUTH_MODE", "required")
+    monkeypatch.setattr(main.settings, "PORTFOLIO_ENGINE_INTERNAL_TOKEN", token)
+
+    assert main._internal_headers() == {
+        "X-Service-Identity": "portfolio-engine",
+        "X-Internal-Service-Token": token,
+    }
 
 
 def test_sandbox_hard_disables_live_trading() -> None:

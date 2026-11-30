@@ -1,7 +1,42 @@
 import pytest
+from app import main
+from app.config import Settings
 from pydantic import ValidationError
 
-from app.config import Settings
+
+@pytest.mark.parametrize("value", ["*", "https://market.lab.example/path"])
+def test_allowed_origins_reject_wildcards_and_paths(value: str) -> None:
+    with pytest.raises(ValueError, match="Invalid allowed origin"):
+        _ = Settings(
+            _env_file=None,
+            ALLOWED_ORIGINS=value,
+        ).allowed_origins
+
+
+def test_quant_service_accepts_only_edge_and_portfolio() -> None:
+    settings = Settings(
+        _env_file=None,
+        EDGE_INTERNAL_TOKEN="edge",
+        PORTFOLIO_ENGINE_INTERNAL_TOKEN="portfolio",
+    )
+
+    assert settings.internal_allowed_callers == {
+        "edge": "edge",
+        "portfolio-engine": "portfolio",
+    }
+
+
+def test_quant_internal_calls_use_quant_identity(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    token = "quant-internal-token-value-0000000001"
+    monkeypatch.setattr(main.settings, "INTERNAL_SERVICE_AUTH_MODE", "required")
+    monkeypatch.setattr(main.settings, "QUANT_ENGINE_INTERNAL_TOKEN", token)
+
+    assert main._internal_headers() == {
+        "X-Service-Identity": "quant-engine",
+        "X-Internal-Service-Token": token,
+    }
 
 
 def test_postgresql_research_url_uses_psycopg_driver() -> None:

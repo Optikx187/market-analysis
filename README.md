@@ -705,6 +705,36 @@ For any remote deployment, terminate TLS at a trusted reverse proxy or load bala
 
 The current user model is not yet a complete commercial tenancy system. It does not provide organizations, roles, subscription plans, quotas, or per-tenant notification destinations.
 
+## Internal service authentication
+
+Docker Compose publishes only the frontend/nginx edge. Every backend request
+outside `/health` and `/ready` requires a scoped service identity and token:
+
+```dotenv
+INTERNAL_SERVICE_AUTH_MODE=required
+EDGE_INTERNAL_TOKEN=
+DATA_INGESTION_INTERNAL_TOKEN=
+QUANT_ENGINE_INTERNAL_TOKEN=
+PORTFOLIO_ENGINE_INTERNAL_TOKEN=
+NOTIFICATION_GATEWAY_INTERNAL_TOKEN=
+INTERNAL_MAX_REQUEST_BODY_BYTES=1048576
+```
+
+`manage install` and `python scripts/setup.py` generate these tokens. Each token
+value may contain `current,previous` values during rotation; callers use the
+first value while receivers accept both. Never reuse a provider, user JWT, or
+live-operator credential as a service token.
+
+Direct source development can explicitly set
+`INTERNAL_SERVICE_AUTH_MODE=development-disabled`. This compatibility mode is
+not enabled by Compose and is rejected by the multi-worker profile. Backend
+ports must remain private even in compatibility mode.
+
+`ALLOWED_ORIGINS` is an explicit comma-separated origin allowlist. Wildcards,
+embedded credentials, paths, query strings, and non-HTTP(S) schemes fail
+closed. See [the internal service authentication contract](docs/architecture/internal-service-auth.md)
+for the caller matrix, rotation, migration, and rollback procedure.
+
 ## Credentials and key rotation
 
 Provider credentials are encrypted in the portfolio database with Fernet.

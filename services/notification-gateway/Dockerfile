@@ -8,6 +8,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY main.py .
 COPY bot.py .
 COPY credentials.py .
+COPY service_auth.py .
 
 EXPOSE 8003
 

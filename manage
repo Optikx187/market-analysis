@@ -300,7 +300,7 @@ validate_base_url() {
 generate_missing_secrets() {
   local generated key value
   generated="$(docker run --rm python:3.12-slim python -c \
-    "import base64, os, secrets; print('CREDENTIAL_ENCRYPTION_KEYS=' + base64.urlsafe_b64encode(os.urandom(32)).decode()); print('INTERNAL_SERVICE_TOKEN=' + secrets.token_urlsafe(32)); print('SETTINGS_OPERATOR_TOKEN=' + secrets.token_urlsafe(32)); print('JWT_SECRET=' + secrets.token_hex(32)); print('LIVE_OPERATOR_TOKEN=' + secrets.token_urlsafe(32))")" \
+    "import base64, os, secrets; print('CREDENTIAL_ENCRYPTION_KEYS=' + base64.urlsafe_b64encode(os.urandom(32)).decode()); print('INTERNAL_SERVICE_TOKEN=' + secrets.token_urlsafe(32)); print('EDGE_INTERNAL_TOKEN=' + secrets.token_urlsafe(32)); print('DATA_INGESTION_INTERNAL_TOKEN=' + secrets.token_urlsafe(32)); print('QUANT_ENGINE_INTERNAL_TOKEN=' + secrets.token_urlsafe(32)); print('PORTFOLIO_ENGINE_INTERNAL_TOKEN=' + secrets.token_urlsafe(32)); print('NOTIFICATION_GATEWAY_INTERNAL_TOKEN=' + secrets.token_urlsafe(32)); print('SETTINGS_OPERATOR_TOKEN=' + secrets.token_urlsafe(32)); print('JWT_SECRET=' + secrets.token_hex(32)); print('LIVE_OPERATOR_TOKEN=' + secrets.token_urlsafe(32))")" \
     || fail "Unable to generate deployment secrets with Docker."
 
   while IFS='=' read -r key value; do

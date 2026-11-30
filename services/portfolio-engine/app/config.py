@@ -57,17 +57,50 @@ class Settings(BaseSettings):
     JWT_EXPIRY_HOURS: int = 24
     CREDENTIAL_ENCRYPTION_KEYS: str = ""
     INTERNAL_SERVICE_TOKEN: str = ""
+    INTERNAL_SERVICE_AUTH_MODE: str = "development-disabled"
+    EDGE_INTERNAL_TOKEN: str = ""
+    DATA_INGESTION_INTERNAL_TOKEN: str = ""
+    QUANT_ENGINE_INTERNAL_TOKEN: str = ""
+    PORTFOLIO_ENGINE_INTERNAL_TOKEN: str = ""
+    NOTIFICATION_GATEWAY_INTERNAL_TOKEN: str = ""
+    INTERNAL_MAX_REQUEST_BODY_BYTES: int = 1_048_576
     DEPLOYMENT_PROFILE: str = "single-node"
     PUBLIC_BASE_URL: str = "http://localhost:3000"
     ALLOWED_ORIGINS: str = "http://localhost:3000,http://127.0.0.1:3000"
 
     @property
     def allowed_origins(self) -> list[str]:
-        return [
+        origins = [
             origin.strip().rstrip("/")
             for origin in self.ALLOWED_ORIGINS.split(",")
             if origin.strip()
         ]
+        if not origins:
+            raise ValueError("ALLOWED_ORIGINS must contain at least one origin")
+        for origin in origins:
+            parsed = urlparse(origin)
+            if (
+                origin == "*"
+                or parsed.scheme not in {"http", "https"}
+                or not parsed.hostname
+                or parsed.username is not None
+                or parsed.password is not None
+                or parsed.path
+                or parsed.params
+                or parsed.query
+                or parsed.fragment
+            ):
+                raise ValueError(f"Invalid allowed origin: {origin}")
+        return list(dict.fromkeys(origins))
+
+    @property
+    def internal_allowed_callers(self) -> dict[str, str]:
+        return {
+            "edge": self.EDGE_INTERNAL_TOKEN,
+            "data-ingestion": self.DATA_INGESTION_INTERNAL_TOKEN,
+            "quant-engine": self.QUANT_ENGINE_INTERNAL_TOKEN,
+            "notification-gateway": self.NOTIFICATION_GATEWAY_INTERNAL_TOKEN,
+        }
 
     @model_validator(mode="after")
     def validate_deployment_profile(self) -> "Settings":

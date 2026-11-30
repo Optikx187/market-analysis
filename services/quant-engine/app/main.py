@@ -28,6 +28,11 @@ from app.backtesting import (
 from app.config import settings
 from app.market_calendar import schedule_definitions
 from app.migration_state import validate_schema
+from app.service_auth import (
+    ServiceBoundaryMiddleware,
+    service_headers,
+    validate_service_auth_configuration,
+)
 from app.opportunities import (
     OpportunityInput,
     build_blocked_opportunity,
@@ -141,6 +146,11 @@ def _is_market_hours() -> bool:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    validate_service_auth_configuration(
+        mode=settings.INTERNAL_SERVICE_AUTH_MODE,
+        deployment_profile=settings.DEPLOYMENT_PROFILE,
+        allowed_callers=settings.internal_allowed_callers,
+    )
     validate_schema(settings.research_database_url)
     stores = initialize_scanner_stores()
     _scan_state.update(stores["equity"].get_config())
@@ -155,7 +165,19 @@ app = FastAPI(title="Quant Engine Service", version="3.0.0", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.allowed_origins, allow_credentials=True,
-    allow_methods=["*"], allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=[
+        "Authorization",
+        "Content-Type",
+        "X-Live-Operator-Token",
+        "X-Settings-Operator-Token",
+    ],
+)
+app.add_middleware(
+    ServiceBoundaryMiddleware,
+    mode=settings.INTERNAL_SERVICE_AUTH_MODE,
+    allowed_callers=settings.internal_allowed_callers,
+    max_body_bytes=settings.INTERNAL_MAX_REQUEST_BODY_BYTES,
 )
 
 
@@ -294,9 +316,22 @@ class BacktestRequest(BaseModel):
     benchmark_tickers: list[str] = Field(default_factory=list, max_length=5)
 
 
+def _internal_headers() -> dict[str, str]:
+    if (
+        settings.INTERNAL_SERVICE_AUTH_MODE.strip().lower()
+        == "development-disabled"
+        and not settings.QUANT_ENGINE_INTERNAL_TOKEN.strip()
+    ):
+        return {}
+    return service_headers(
+        "quant-engine",
+        settings.QUANT_ENGINE_INTERNAL_TOKEN,
+    )
+
+
 async def fetch_candles_from_service_a(ticker: str, interval: str = "1d") -> pd.DataFrame:
     url = f"{settings.DATA_INGESTION_URL}/api/candles/{ticker}"
-    async with httpx.AsyncClient() as client:
+    async with httpx.AsyncClient(headers=_internal_headers()) as client:
         resp = await client.get(url, params={"interval": interval}, timeout=30)
         resp.raise_for_status()
         data = resp.json()
@@ -470,7 +505,7 @@ def _regime_analysis(
 
 async def _fetch_assets() -> list[dict]:
     url = f"{settings.DATA_INGESTION_URL}/api/assets"
-    async with httpx.AsyncClient() as client:
+    async with httpx.AsyncClient(headers=_internal_headers()) as client:
         resp = await client.get(url, timeout=15)
         resp.raise_for_status()
     return resp.json()
@@ -478,7 +513,7 @@ async def _fetch_assets() -> list[dict]:
 
 async def _fetch_data_quality(ticker: str, interval: str = "1d") -> DataQualityResponse:
     url = f"{settings.DATA_INGESTION_URL}/api/data-quality/{ticker}"
-    async with httpx.AsyncClient() as client:
+    async with httpx.AsyncClient(headers=_internal_headers()) as client:
         resp = await client.get(url, params={"interval": interval}, timeout=15)
         resp.raise_for_status()
     return DataQualityResponse.model_validate(resp.json())
@@ -486,7 +521,7 @@ async def _fetch_data_quality(ticker: str, interval: str = "1d") -> DataQualityR
 
 async def _fetch_all_data_quality(interval: str = "1d") -> dict[str, DataQualityResponse]:
     url = f"{settings.DATA_INGESTION_URL}/api/data-quality"
-    async with httpx.AsyncClient() as client:
+    async with httpx.AsyncClient(headers=_internal_headers()) as client:
         resp = await client.get(url, params={"interval": interval}, timeout=30)
         resp.raise_for_status()
     return {
@@ -517,7 +552,7 @@ async def _require_eligible_data(ticker: str, interval: str = "1d") -> DataQuali
 async def _send_notification(signal_data: dict) -> bool:
     url = f"{settings.NOTIFICATION_GATEWAY_URL}/api/notify"
     try:
-        async with httpx.AsyncClient() as client:
+        async with httpx.AsyncClient(headers=_internal_headers()) as client:
             resp = await client.post(url, json=signal_data, timeout=15)
             resp.raise_for_status()
         return True
@@ -529,7 +564,7 @@ async def _send_notification(signal_data: dict) -> bool:
 async def _process_signal_via_portfolio(signal_data: dict) -> Optional[dict]:
     url = f"{settings.PORTFOLIO_ENGINE_URL}/api/process-signal"
     try:
-        async with httpx.AsyncClient() as client:
+        async with httpx.AsyncClient(headers=_internal_headers()) as client:
             resp = await client.post(url, json=signal_data, timeout=15)
             resp.raise_for_status()
         return resp.json()
@@ -541,7 +576,7 @@ async def _process_signal_via_portfolio(signal_data: dict) -> Optional[dict]:
 async def _fetch_upcoming_earnings() -> dict[str, dict[str, object]]:
     url = f"{settings.DATA_INGESTION_URL}/api/earnings/upcoming/all"
     try:
-        async with httpx.AsyncClient() as client:
+        async with httpx.AsyncClient(headers=_internal_headers()) as client:
             response = await client.get(url, timeout=30)
             response.raise_for_status()
         payload = response.json()

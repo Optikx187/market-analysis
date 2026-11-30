@@ -79,6 +79,11 @@ CREDENTIAL_GROUPS = [
 GENERATED_SECRETS = {
     "CREDENTIAL_ENCRYPTION_KEYS": base64.urlsafe_b64encode(os.urandom(32)).decode(),
     "INTERNAL_SERVICE_TOKEN": secrets.token_urlsafe(32),
+    "EDGE_INTERNAL_TOKEN": secrets.token_urlsafe(32),
+    "DATA_INGESTION_INTERNAL_TOKEN": secrets.token_urlsafe(32),
+    "QUANT_ENGINE_INTERNAL_TOKEN": secrets.token_urlsafe(32),
+    "PORTFOLIO_ENGINE_INTERNAL_TOKEN": secrets.token_urlsafe(32),
+    "NOTIFICATION_GATEWAY_INTERNAL_TOKEN": secrets.token_urlsafe(32),
 }
 
 DEFAULTS = {
@@ -88,6 +93,8 @@ DEFAULTS = {
     "TRAILING_STOP_PCT": "0.02",
     "INITIAL_BALANCE": "10000.0",
     "LOSS_TOLERANCE_PCT": "0.02",
+    "INTERNAL_SERVICE_AUTH_MODE": "required",
+    "INTERNAL_MAX_REQUEST_BODY_BYTES": "1048576",
 }
 
 

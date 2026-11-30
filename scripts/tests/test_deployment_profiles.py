@@ -39,6 +39,26 @@ class DeploymentProfileTest(unittest.TestCase):
         }
         self.assertEqual(set(published), {"frontend"})
         self.assertEqual(published["frontend"][0]["target"], 80)
+        services = model["services"]
+        for name in (
+            "data-ingestion",
+            "quant-engine",
+            "quant-scanner-worker",
+            "portfolio-engine",
+            "notification-gateway",
+        ):
+            self.assertEqual(
+                services[name]["environment"]["INTERNAL_SERVICE_AUTH_MODE"],
+                "required",
+            )
+            self.assertIn(
+                "EDGE_INTERNAL_TOKEN",
+                services[name]["environment"],
+            )
+        self.assertIn(
+            "EDGE_INTERNAL_TOKEN",
+            services["frontend"]["environment"],
+        )
 
     def test_single_node_is_edge_only(self) -> None:
         model = self.render("single-node")

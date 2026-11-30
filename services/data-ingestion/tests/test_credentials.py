@@ -53,8 +53,13 @@ def test_provider_credentials_use_authenticated_internal_endpoint(
     )
     monkeypatch.setattr(
         credentials.settings,
-        "INTERNAL_SERVICE_TOKEN",
+        "DATA_INGESTION_INTERNAL_TOKEN",
         "fake-internal-token",
+    )
+    monkeypatch.setattr(
+        credentials.settings,
+        "INTERNAL_SERVICE_AUTH_MODE",
+        "required",
     )
 
     result = asyncio.run(credentials.get_provider_credentials(" ALPACA "))
@@ -66,7 +71,10 @@ def test_provider_credentials_use_authenticated_internal_endpoint(
     assert captured == {
         "timeout": 5,
         "url": "http://portfolio-engine:8002/internal/credentials/alpaca",
-        "headers": {"X-Internal-Service-Token": "fake-internal-token"},
+        "headers": {
+            "X-Service-Identity": "data-ingestion",
+            "X-Internal-Service-Token": "fake-internal-token",
+        },
     }
 
 
@@ -74,7 +82,17 @@ def test_provider_credentials_fail_closed_without_internal_token(
     monkeypatch,
 ) -> None:
     credentials._cache.clear()
+    monkeypatch.setattr(
+        credentials.settings,
+        "DATA_INGESTION_INTERNAL_TOKEN",
+        "",
+    )
     monkeypatch.setattr(credentials.settings, "INTERNAL_SERVICE_TOKEN", "")
+    monkeypatch.setattr(
+        credentials.settings,
+        "INTERNAL_SERVICE_AUTH_MODE",
+        "required",
+    )
 
     result = asyncio.run(credentials.get_provider_credentials("alpaca"))
 
@@ -104,8 +122,13 @@ def test_provider_credential_errors_do_not_log_request_secrets(
     )
     monkeypatch.setattr(
         credentials.settings,
-        "INTERNAL_SERVICE_TOKEN",
+        "DATA_INGESTION_INTERNAL_TOKEN",
         "fake-internal-token",
+    )
+    monkeypatch.setattr(
+        credentials.settings,
+        "INTERNAL_SERVICE_AUTH_MODE",
+        "required",
     )
 
     with caplog.at_level(logging.WARNING):
