@@ -112,10 +112,13 @@ class ServiceAuthContractTest(unittest.TestCase):
         vite = (
             ROOT / "services" / "frontend" / "vite.config.ts"
         ).read_text(encoding="utf-8")
+        entrypoint = (
+            ROOT / "services" / "frontend" / "start-nginx.sh"
+        ).read_text(encoding="utf-8")
 
         self.assertIn("X-Service-Identity edge", nginx)
         self.assertIn(
-            "X-Internal-Service-Token ${EDGE_INTERNAL_TOKEN}",
+            "X-Internal-Service-Token ${EDGE_INTERNAL_PRIMARY_TOKEN}",
             nginx,
         )
         self.assertIn(
@@ -124,9 +127,11 @@ class ServiceAuthContractTest(unittest.TestCase):
         )
         self.assertIn('"X-Service-Identity": "edge"', vite)
         self.assertIn(
-            '"X-Internal-Service-Token": process.env.EDGE_INTERNAL_TOKEN',
+            '"X-Internal-Service-Token": edgeToken',
             vite,
         )
+        self.assertIn('${EDGE_INTERNAL_TOKEN:-}', entrypoint)
+        self.assertIn("EDGE_INTERNAL_PRIMARY_TOKEN", entrypoint)
 
     def test_all_services_enforce_identity_rotation_and_body_limits(self) -> None:
         for path in MODULE_PATHS:

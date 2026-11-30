@@ -7,9 +7,13 @@ const dataIngestionUrl = process.env.VITE_DATA_INGESTION_URL ?? "http://localhos
 const quantEngineUrl = process.env.VITE_QUANT_ENGINE_URL ?? "http://localhost:8001";
 const portfolioEngineUrl = process.env.VITE_PORTFOLIO_ENGINE_URL ?? "http://localhost:8002";
 const notificationGatewayUrl = process.env.VITE_NOTIFICATION_GATEWAY_URL ?? "http://localhost:8003";
+const edgeToken = (process.env.EDGE_INTERNAL_TOKEN ?? "")
+  .split(",")
+  .map((token) => token.trim())
+  .find(Boolean) ?? "";
 const edgeHeaders = {
   "X-Service-Identity": "edge",
-  "X-Internal-Service-Token": process.env.EDGE_INTERNAL_TOKEN ?? "",
+  "X-Internal-Service-Token": edgeToken,
 };
 const internalProxy = (target: string) => ({ target, headers: edgeHeaders });
 
