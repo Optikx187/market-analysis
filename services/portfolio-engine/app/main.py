@@ -270,10 +270,6 @@ def _credential_cipher() -> CredentialCipher:
 
 
 def _credential_store_ready() -> None:
-    if not settings.INTERNAL_SERVICE_TOKEN.strip():
-        raise CredentialConfigurationError(
-            "INTERNAL_SERVICE_TOKEN is required for encrypted credential distribution"
-        )
     _credential_cipher()
 
 

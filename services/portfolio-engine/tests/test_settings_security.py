@@ -338,3 +338,33 @@ def test_credential_save_fails_closed_without_external_keys(
 
     assert response.status_code == 503
     assert REPLACEMENT_SECRET not in response.text
+
+
+def test_scoped_required_mode_does_not_require_legacy_distribution_token(
+    protected_settings_client: tuple[TestClient, Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, _ = protected_settings_client
+    monkeypatch.setattr(settings, "INTERNAL_SERVICE_AUTH_MODE", "required")
+    monkeypatch.setattr(settings, "INTERNAL_SERVICE_TOKEN", "")
+    monkeypatch.setattr(
+        settings,
+        "DATA_INGESTION_INTERNAL_TOKEN",
+        "data-ingestion-service-token-value-0001",
+    )
+    monkeypatch.setattr(
+        settings,
+        "NOTIFICATION_GATEWAY_INTERNAL_TOKEN",
+        "notification-service-token-value-00001",
+    )
+
+    response = client.post(
+        "/api/settings/credentials/save",
+        headers=_operator_headers(),
+        json={
+            "credentials": {"ALPACA_API_KEY": REPLACEMENT_SECRET},
+            "overwrite": True,
+        },
+    )
+
+    assert response.status_code == 200

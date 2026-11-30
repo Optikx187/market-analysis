@@ -17,13 +17,13 @@ async def get_provider_credentials(provider: str) -> dict[str, str]:
     now = time.monotonic()
     if cached and cached[0] > now:
         return cached[1].copy()
-    token = settings.DATA_INGESTION_INTERNAL_TOKEN.strip()
     if (
-        not token
-        and settings.INTERNAL_SERVICE_AUTH_MODE.strip().lower()
+        settings.INTERNAL_SERVICE_AUTH_MODE.strip().lower()
         == "development-disabled"
     ):
         token = settings.INTERNAL_SERVICE_TOKEN.strip()
+    else:
+        token = settings.DATA_INGESTION_INTERNAL_TOKEN.strip()
     if not token:
         return {}
 

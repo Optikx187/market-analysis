@@ -1,7 +1,10 @@
+import asyncio
+
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
+import credentials
 import main
 
 
@@ -21,6 +24,64 @@ PROVIDER_VALUES = {
         "SMS_TO_NUMBER": "+15555550100",
     },
 }
+
+
+class FakeCredentialResponse:
+    def raise_for_status(self) -> None:
+        return None
+
+    def json(self) -> dict[str, str]:
+        return {"TELEGRAM_BOT_TOKEN": "fake-token"}
+
+
+class FakeCredentialClient:
+    def __init__(self, captured: dict[str, object], *, timeout: int):
+        captured["timeout"] = timeout
+        self.captured = captured
+
+    async def __aenter__(self) -> "FakeCredentialClient":
+        return self
+
+    async def __aexit__(self, *args: object) -> None:
+        return None
+
+    async def get(
+        self,
+        url: str,
+        *,
+        headers: dict[str, str],
+    ) -> FakeCredentialResponse:
+        self.captured["url"] = url
+        self.captured["headers"] = headers
+        return FakeCredentialResponse()
+
+
+def test_compatibility_mode_uses_legacy_distribution_token(
+    monkeypatch,
+) -> None:
+    captured: dict[str, object] = {}
+    credentials._cache.clear()
+    monkeypatch.setattr(
+        credentials.httpx,
+        "AsyncClient",
+        lambda *, timeout: FakeCredentialClient(captured, timeout=timeout),
+    )
+
+    result = asyncio.run(
+        credentials.get_provider_credentials(
+            "telegram",
+            portfolio_engine_url="http://portfolio-engine:8002",
+            notification_gateway_token="scoped-token",
+            legacy_internal_service_token="legacy-token",
+            service_auth_mode="development-disabled",
+        )
+    )
+
+    assert result == {"TELEGRAM_BOT_TOKEN": "fake-token"}
+    assert captured["headers"] == {
+        "X-Service-Identity": "notification-gateway",
+        "X-Internal-Service-Token": "legacy-token",
+    }
 
 
 def test_notification_credentials_come_from_portfolio_engine(

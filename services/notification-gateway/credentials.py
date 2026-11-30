@@ -22,12 +22,10 @@ async def get_provider_credentials(
     now = time.monotonic()
     if cached and cached[0] > now:
         return cached[1].copy()
-    token = notification_gateway_token.strip()
-    if (
-        not token
-        and service_auth_mode.strip().lower() == "development-disabled"
-    ):
+    if service_auth_mode.strip().lower() == "development-disabled":
         token = legacy_internal_service_token.strip()
+    else:
+        token = notification_gateway_token.strip()
     if not token:
         return {}
 
