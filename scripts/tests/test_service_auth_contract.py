@@ -125,6 +125,7 @@ class ServiceAuthContractTest(unittest.TestCase):
             "/etc/nginx/templates/default.conf.template",
             dockerfile,
         )
+        self.assertIn("sed -i 's/\\r$//'", dockerfile)
         self.assertIn('"X-Service-Identity": "edge"', vite)
         self.assertIn(
             '"X-Internal-Service-Token": edgeToken',
