@@ -270,6 +270,15 @@ def _credential_cipher() -> CredentialCipher:
 
 
 def _credential_store_ready() -> None:
+    if (
+        settings.INTERNAL_SERVICE_AUTH_MODE.strip().lower()
+        == "development-disabled"
+        and not settings.INTERNAL_SERVICE_TOKEN.strip()
+    ):
+        raise CredentialConfigurationError(
+            "INTERNAL_SERVICE_TOKEN is required for compatibility-mode "
+            "credential distribution"
+        )
     _credential_cipher()
 
 

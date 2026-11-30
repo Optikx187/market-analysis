@@ -368,3 +368,28 @@ def test_scoped_required_mode_does_not_require_legacy_distribution_token(
     )
 
     assert response.status_code == 200
+
+
+def test_compatibility_mode_requires_legacy_distribution_token(
+    protected_settings_client: tuple[TestClient, Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, _ = protected_settings_client
+    monkeypatch.setattr(
+        settings,
+        "INTERNAL_SERVICE_AUTH_MODE",
+        "development-disabled",
+    )
+    monkeypatch.setattr(settings, "INTERNAL_SERVICE_TOKEN", "")
+
+    response = client.post(
+        "/api/settings/credentials/save",
+        headers=_operator_headers(),
+        json={
+            "credentials": {"ALPACA_API_KEY": REPLACEMENT_SECRET},
+            "overwrite": True,
+        },
+    )
+
+    assert response.status_code == 503
+    assert "compatibility-mode" in response.json()["detail"]
