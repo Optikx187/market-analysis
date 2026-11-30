@@ -201,7 +201,9 @@ async def run_worker() -> None:
     validate_service_auth_configuration(
         mode=settings.INTERNAL_SERVICE_AUTH_MODE,
         deployment_profile=settings.DEPLOYMENT_PROFILE,
-        allowed_callers=settings.internal_allowed_callers,
+        allowed_callers={
+            "quant-engine": settings.QUANT_ENGINE_INTERNAL_TOKEN,
+        },
     )
     validate_schema(settings.research_database_url)
     stores = initialize_scanner_stores()
