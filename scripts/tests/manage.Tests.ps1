@@ -297,6 +297,10 @@ exit 0
     ) "Upgrade pulled code after a failed backup."
 
     Set-Content -Path $CommandLog -Value "" -Encoding utf8NoBOM
+    $envPath = Join-Path $TempRoot ".env"
+    $legacyEnv = (Get-Content $envPath) |
+        Where-Object { -not $_.Contains("INTERNAL_TOKEN=") }
+    Set-Content -Path $envPath -Value $legacyEnv -Encoding utf8NoBOM
     $overriddenUpgrade = Invoke-Manage @("upgrade", "--allow-backup-failure")
     Remove-Item Env:MOCK_ARCHIVE_FAIL
     Assert-True (
@@ -306,6 +310,15 @@ exit 0
     Assert-True (
         $commandLogContents.Contains("git pull --ff-only")
     ) "Explicit override did not continue to the Git update."
+    $upgradedEnv = Get-Content $envPath -Raw
+    Assert-True (
+        $upgradedEnv.Contains("EDGE_INTERNAL_TOKEN=mock-edge-secret")
+    ) "Upgrade did not add the edge service token."
+    Assert-True (
+        $upgradedEnv.Contains(
+            "NOTIFICATION_GATEWAY_INTERNAL_TOKEN=mock-notification-secret"
+        )
+    ) "Upgrade did not add the notification service token."
 
     Write-Output "PowerShell management tests passed"
 }

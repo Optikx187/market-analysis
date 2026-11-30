@@ -1326,6 +1326,7 @@ function Update-App([string[]]$Arguments) {
         Write-Output "Warning: continuing upgrade after backup failure by explicit operator override."
     }
     Invoke-Checked -File "git" -Arguments @("pull", "--ff-only")
+    Initialize-Secret
     Invoke-Compose -Arguments @("build", "--pull")
     Invoke-Migrations
     Invoke-Compose -Arguments @("up", "-d")

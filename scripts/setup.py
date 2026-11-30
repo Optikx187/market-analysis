@@ -9,7 +9,6 @@ after migration; encryption and service-authentication keys remain external.
 import base64
 import os
 import secrets
-import sys
 from getpass import getpass
 from pathlib import Path
 
@@ -146,6 +145,14 @@ def write_env(values: dict[str, str]) -> None:
     os.chmod(ENV_FILE, 0o600)
 
 
+def merge_configuration(existing: dict[str, str]) -> dict[str, str]:
+    configured = {**GENERATED_SECRETS, **DEFAULTS}
+    configured.update(
+        {key: value for key, value in existing.items() if value.strip()}
+    )
+    return configured
+
+
 def main() -> None:
     print("=" * 60)
     print("  Market Analysis — Credential Setup")
@@ -156,7 +163,7 @@ def main() -> None:
     print()
 
     existing = load_existing_env()
-    values = {**GENERATED_SECRETS, **DEFAULTS, **existing}
+    values = merge_configuration(existing)
 
     for group in CREDENTIAL_GROUPS:
         print(f"\n{'─' * 50}")

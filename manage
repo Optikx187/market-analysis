@@ -1179,6 +1179,7 @@ upgrade_command() {
     info "Warning: continuing upgrade after backup failure by explicit operator override."
   fi
   git pull --ff-only
+  generate_missing_secrets
   compose build --pull
   apply_migrations
   compose up -d

@@ -455,6 +455,15 @@ class ManageCommandTest(unittest.TestCase):
 
     def test_upgrade_can_explicitly_override_failed_backup(self) -> None:
         shutil.copy2(self.temp_dir / ".env.example", self.temp_dir / ".env")
+        env_path = self.temp_dir / ".env"
+        env_path.write_text(
+            "\n".join(
+                line
+                for line in env_path.read_text().splitlines()
+                if "INTERNAL_TOKEN=" not in line
+            )
+            + "\n"
+        )
 
         result = self.run_manage(
             "upgrade",
@@ -465,6 +474,12 @@ class ManageCommandTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("explicit operator override", result.stdout)
         self.assertIn("git pull --ff-only", self.log_file.read_text())
+        upgraded_env = env_path.read_text()
+        self.assertIn("EDGE_INTERNAL_TOKEN=mock-edge-secret", upgraded_env)
+        self.assertIn(
+            "NOTIFICATION_GATEWAY_INTERNAL_TOKEN=mock-notification-secret",
+            upgraded_env,
+        )
 
     def test_failed_backup_restarts_previous_services(self) -> None:
         shutil.copy2(self.temp_dir / ".env.example", self.temp_dir / ".env")
