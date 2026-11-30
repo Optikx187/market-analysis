@@ -1,12 +1,8 @@
+import asyncio
 import importlib.util
+import json
 import unittest
 from pathlib import Path
-
-from starlette.applications import Starlette
-from starlette.middleware.cors import CORSMiddleware
-from starlette.responses import JSONResponse
-from starlette.routing import Route
-from starlette.testclient import TestClient
 
 ROOT = Path(__file__).resolve().parents[2]
 MODULE_PATHS = (
@@ -31,10 +27,78 @@ def load_contract(path: Path):
     return module
 
 
-async def ok(request):
-    if request.method == "POST":
-        await request.body()
-    return JSONResponse({"ok": True})
+async def ok_app(scope, receive, send) -> None:
+    if scope["method"] == "POST":
+        while True:
+            message = await receive()
+            if not message.get("more_body", False):
+                break
+    body = json.dumps({"ok": True}).encode()
+    await send({
+        "type": "http.response.start",
+        "status": 200,
+        "headers": [(b"content-type", b"application/json")],
+    })
+    await send({"type": "http.response.body", "body": body})
+
+
+def request(
+    contract,
+    *,
+    path: str,
+    method: str = "GET",
+    headers: dict[str, str] | None = None,
+    chunks: tuple[bytes, ...] = (),
+) -> tuple[int, dict[str, str]]:
+    raw_headers = [
+        (key.lower().encode(), value.encode())
+        for key, value in (headers or {}).items()
+    ]
+    messages = [
+        {
+            "type": "http.request",
+            "body": chunk,
+            "more_body": index < len(chunks) - 1,
+        }
+        for index, chunk in enumerate(chunks)
+    ] or [{"type": "http.request", "body": b"", "more_body": False}]
+    responses: list[dict[str, object]] = []
+
+    async def receive():
+        return messages.pop(0)
+
+    async def send(message):
+        responses.append(message)
+
+    middleware = contract.ServiceBoundaryMiddleware(
+        ok_app,
+        mode="required",
+        allowed_callers={"edge": f"{CURRENT_TOKEN},{PREVIOUS_TOKEN}"},
+        max_body_bytes=1024,
+    )
+    scope = {
+        "type": "http",
+        "http_version": "1.1",
+        "method": method,
+        "scheme": "http",
+        "path": path,
+        "raw_path": path.encode(),
+        "query_string": b"",
+        "headers": raw_headers,
+        "client": ("127.0.0.1", 1234),
+        "server": ("test", 80),
+    }
+    asyncio.run(middleware(scope, receive, send))
+    start = next(
+        message
+        for message in responses
+        if message["type"] == "http.response.start"
+    )
+    response_headers = {
+        key.decode(): value.decode()
+        for key, value in start.get("headers", ())
+    }
+    return int(start["status"]), response_headers
 
 
 class ServiceAuthContractTest(unittest.TestCase):
@@ -68,63 +132,61 @@ class ServiceAuthContractTest(unittest.TestCase):
         for path in MODULE_PATHS:
             with self.subTest(path=path):
                 contract = load_contract(path)
-                app = Starlette(routes=[
-                    Route("/health", ok),
-                    Route("/api/private", ok, methods=["GET", "POST"]),
-                ])
-                app.add_middleware(
-                    contract.ServiceBoundaryMiddleware,
-                    mode="required",
-                    allowed_callers={
-                        "edge": f"{CURRENT_TOKEN},{PREVIOUS_TOKEN}",
-                    },
-                    max_body_bytes=1024,
-                )
-                client = TestClient(app)
-
-                self.assertEqual(client.get("/health").status_code, 200)
-                self.assertEqual(client.get("/api/private").status_code, 401)
                 self.assertEqual(
-                    client.get(
-                        "/api/private",
+                    request(contract, path="/health")[0],
+                    200,
+                )
+                self.assertEqual(
+                    request(contract, path="/api/private")[0],
+                    401,
+                )
+                self.assertEqual(
+                    request(
+                        contract,
+                        path="/api/private",
                         headers={
                             "X-Service-Identity": "quant-engine",
                             "X-Internal-Service-Token": CURRENT_TOKEN,
                         },
-                    ).status_code,
+                    )[0],
                     401,
                 )
                 for token in (CURRENT_TOKEN, PREVIOUS_TOKEN):
                     self.assertEqual(
-                        client.get(
-                            "/api/private",
+                        request(
+                            contract,
+                            path="/api/private",
                             headers={
                                 "X-Service-Identity": "edge",
                                 "X-Internal-Service-Token": token,
                             },
-                        ).status_code,
+                        )[0],
                         200,
                     )
                 self.assertEqual(
-                    client.post(
-                        "/api/private",
+                    request(
+                        contract,
+                        path="/api/private",
+                        method="POST",
                         headers={
                             "X-Service-Identity": "edge",
                             "X-Internal-Service-Token": CURRENT_TOKEN,
                             "Content-Length": "1025",
                         },
-                    ).status_code,
+                    )[0],
                     413,
                 )
                 self.assertEqual(
-                    client.post(
-                        "/api/private",
+                    request(
+                        contract,
+                        path="/api/private",
+                        method="POST",
                         headers={
                             "X-Service-Identity": "edge",
                             "X-Internal-Service-Token": CURRENT_TOKEN,
                         },
-                        content=iter([b"x" * 600, b"x" * 600]),
-                    ).status_code,
+                        chunks=(b"x" * 600, b"x" * 600),
+                    )[0],
                     413,
                 )
 
@@ -155,46 +217,6 @@ class ServiceAuthContractTest(unittest.TestCase):
                     deployment_profile="sandbox",
                     allowed_callers={},
                 )
-
-    def test_cors_preflight_uses_explicit_origin_with_edge_auth(self) -> None:
-        contract = load_contract(MODULE_PATHS[0])
-        app = Starlette(routes=[Route("/api/private", ok)])
-        app.add_middleware(
-            CORSMiddleware,
-            allow_origins=["https://market.lab.example"],
-            allow_credentials=True,
-            allow_methods=["GET", "OPTIONS"],
-            allow_headers=["Authorization", "Content-Type"],
-        )
-        app.add_middleware(
-            contract.ServiceBoundaryMiddleware,
-            mode="required",
-            allowed_callers={"edge": CURRENT_TOKEN},
-            max_body_bytes=1024,
-        )
-        client = TestClient(app)
-        headers = {
-            "X-Service-Identity": "edge",
-            "X-Internal-Service-Token": CURRENT_TOKEN,
-            "Access-Control-Request-Method": "GET",
-        }
-
-        allowed = client.options(
-            "/api/private",
-            headers={**headers, "Origin": "https://market.lab.example"},
-        )
-        denied = client.options(
-            "/api/private",
-            headers={**headers, "Origin": "https://evil.example"},
-        )
-
-        self.assertEqual(allowed.status_code, 200)
-        self.assertEqual(
-            allowed.headers["access-control-allow-origin"],
-            "https://market.lab.example",
-        )
-        self.assertEqual(denied.status_code, 400)
-        self.assertNotIn("access-control-allow-origin", denied.headers)
 
 
 if __name__ == "__main__":

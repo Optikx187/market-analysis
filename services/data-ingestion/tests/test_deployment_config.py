@@ -1,5 +1,7 @@
 import pytest
+from app import main
 from app.config import Settings
+from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 SANDBOX_ENDPOINTS = {
@@ -69,6 +71,31 @@ def test_data_service_accepts_only_declared_callers() -> None:
         "quant-engine": "quant",
         "portfolio-engine": "portfolio",
     }
+
+
+def test_cors_preflight_allows_only_configured_origin() -> None:
+    client = TestClient(main.app)
+    preflight = {
+        "Access-Control-Request-Method": "GET",
+        "Access-Control-Request-Headers": "authorization,content-type",
+    }
+
+    allowed = client.options(
+        "/api/assets",
+        headers={**preflight, "Origin": "http://localhost:3000"},
+    )
+    denied = client.options(
+        "/api/assets",
+        headers={**preflight, "Origin": "https://evil.example"},
+    )
+
+    assert allowed.status_code == 200
+    assert (
+        allowed.headers["access-control-allow-origin"]
+        == "http://localhost:3000"
+    )
+    assert denied.status_code == 400
+    assert "access-control-allow-origin" not in denied.headers
 
 
 def test_postgresql_backend_requires_postgresql_url() -> None:
