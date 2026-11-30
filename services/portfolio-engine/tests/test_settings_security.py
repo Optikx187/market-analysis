@@ -309,10 +309,18 @@ def test_required_mode_scopes_credential_distribution_to_consumers(
             "X-Internal-Service-Token": data_token,
         },
     )
+    unrelated_provider = client.get(
+        "/internal/credentials/telegram",
+        headers={
+            "X-Service-Identity": "data-ingestion",
+            "X-Internal-Service-Token": data_token,
+        },
+    )
 
     assert edge.status_code == 403
     assert wrong.status_code == 401
     assert authorized.status_code == 200
+    assert unrelated_provider.status_code == 403
 
 
 def test_credential_save_fails_closed_without_external_keys(

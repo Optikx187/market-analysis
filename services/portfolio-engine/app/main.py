@@ -233,6 +233,10 @@ PROVIDER_KEYS = {
         "SMS_TO_NUMBER",
     ],
 }
+CREDENTIAL_PROVIDERS_BY_SERVICE = {
+    "data-ingestion": {"alpaca", "binance"},
+    "notification-gateway": {"discord", "email", "slack", "sms", "telegram"},
+}
 
 LOSS_TOLERANCE_KEY = "LOSS_TOLERANCE_PCT"
 
@@ -3624,7 +3628,7 @@ async def save_credentials(
     }
 
 
-def _require_internal_service(request: Request) -> None:
+def _require_internal_service(request: Request) -> Optional[str]:
     if settings.INTERNAL_SERVICE_AUTH_MODE.strip().lower() == "required":
         identity = request.headers.get("X-Service-Identity", "")
         if identity not in {"data-ingestion", "notification-gateway"}:
@@ -3640,25 +3644,33 @@ def _require_internal_service(request: Request) -> None:
             if token.strip()
         ):
             raise HTTPException(401, "Missing or invalid internal service token")
-        return
+        return identity
     configured_token = settings.INTERNAL_SERVICE_TOKEN.strip()
     presented_token = request.headers.get("X-Internal-Service-Token", "")
     if not configured_token:
         raise HTTPException(403, "Internal service authentication is not configured")
     if not presented_token or not hmac.compare_digest(presented_token, configured_token):
         raise HTTPException(401, "Missing or invalid internal service token")
+    return None
 
 
-@app.get(
-    "/internal/credentials/{provider}",
-    dependencies=[Depends(_require_internal_service)],
-)
+@app.get("/internal/credentials/{provider}")
 async def internal_provider_credentials(
     provider: str,
+    caller: Optional[str] = Depends(_require_internal_service),
     db: AsyncSession = Depends(get_db),
 ):
-    values = await _decrypted_credentials(db, provider.strip().lower())
-    allowed = PROVIDER_KEYS[provider.strip().lower()]
+    normalized_provider = provider.strip().lower()
+    if (
+        caller is not None
+        and normalized_provider not in CREDENTIAL_PROVIDERS_BY_SERVICE[caller]
+    ):
+        raise HTTPException(
+            403,
+            "Caller is not permitted to access this credential provider",
+        )
+    values = await _decrypted_credentials(db, normalized_provider)
+    allowed = PROVIDER_KEYS[normalized_provider]
     return {key: values[key] for key in allowed if key in values}
 
 
