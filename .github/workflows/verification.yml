@@ -279,7 +279,8 @@ jobs:
         name: Build changed image
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
-          context: services/${{ matrix.service }}
+          context: ${{ matrix.service == 'notification-gateway' && '.' || format('services/{0}', matrix.service) }}
+          file: ${{ matrix.service == 'notification-gateway' && 'services/notification-gateway/Dockerfile' || format('services/{0}/Dockerfile', matrix.service) }}
           push: false
           tags: market-analysis-${{ matrix.service }}:verification
           cache-from: type=gha,scope=${{ matrix.service }}
