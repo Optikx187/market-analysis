@@ -66,6 +66,11 @@ if [ "$1" = "run" ] && [ "$2" = "--rm" ] && [ "$3" = "python:3.12-slim" ]; then
   cat <<'EOF'
 CREDENTIAL_ENCRYPTION_KEYS=mock-fernet-secret
 INTERNAL_SERVICE_TOKEN=mock-internal-secret
+EDGE_INTERNAL_TOKEN=mock-edge-secret
+DATA_INGESTION_INTERNAL_TOKEN=mock-data-secret
+QUANT_ENGINE_INTERNAL_TOKEN=mock-quant-secret
+PORTFOLIO_ENGINE_INTERNAL_TOKEN=mock-portfolio-secret
+NOTIFICATION_GATEWAY_INTERNAL_TOKEN=mock-notification-secret
 SETTINGS_OPERATOR_TOKEN=mock-settings-secret
 JWT_SECRET=mock-jwt-secret
 LIVE_OPERATOR_TOKEN=mock-live-secret
@@ -117,6 +122,11 @@ exit 0
     Assert-True ($envContents.Contains("HOST_BIND_ADDRESS=192.0.2.10")) "Bind address was not stored."
     Assert-True ($envContents.Contains("AUTH_ENABLED=true")) "Authentication was not enabled."
     Assert-True ($envContents.Contains("CREDENTIAL_ENCRYPTION_KEYS=mock-fernet-secret")) "Secret was not generated."
+    Assert-True ($envContents.Contains("EDGE_INTERNAL_TOKEN=mock-edge-secret")) "Edge secret was not generated."
+    Assert-True ($envContents.Contains("DATA_INGESTION_INTERNAL_TOKEN=mock-data-secret")) "Data secret was not generated."
+    Assert-True ($envContents.Contains("QUANT_ENGINE_INTERNAL_TOKEN=mock-quant-secret")) "Quant secret was not generated."
+    Assert-True ($envContents.Contains("PORTFOLIO_ENGINE_INTERNAL_TOKEN=mock-portfolio-secret")) "Portfolio secret was not generated."
+    Assert-True ($envContents.Contains("NOTIFICATION_GATEWAY_INTERNAL_TOKEN=mock-notification-secret")) "Notification secret was not generated."
     $commandLogContents = Get-Content $CommandLog -Raw
     Assert-True ($commandLogContents.Contains("compose build")) "Install did not build Compose."
     Assert-True (
@@ -287,6 +297,10 @@ exit 0
     ) "Upgrade pulled code after a failed backup."
 
     Set-Content -Path $CommandLog -Value "" -Encoding utf8NoBOM
+    $envPath = Join-Path $TempRoot ".env"
+    $legacyEnv = (Get-Content $envPath) |
+        Where-Object { -not $_.Contains("INTERNAL_TOKEN=") }
+    Set-Content -Path $envPath -Value $legacyEnv -Encoding utf8NoBOM
     $overriddenUpgrade = Invoke-Manage @("upgrade", "--allow-backup-failure")
     Remove-Item Env:MOCK_ARCHIVE_FAIL
     Assert-True (
@@ -296,6 +310,15 @@ exit 0
     Assert-True (
         $commandLogContents.Contains("git pull --ff-only")
     ) "Explicit override did not continue to the Git update."
+    $upgradedEnv = Get-Content $envPath -Raw
+    Assert-True (
+        $upgradedEnv.Contains("EDGE_INTERNAL_TOKEN=mock-edge-secret")
+    ) "Upgrade did not add the edge service token."
+    Assert-True (
+        $upgradedEnv.Contains(
+            "NOTIFICATION_GATEWAY_INTERNAL_TOKEN=mock-notification-secret"
+        )
+    ) "Upgrade did not add the notification service token."
 
     Write-Output "PowerShell management tests passed"
 }

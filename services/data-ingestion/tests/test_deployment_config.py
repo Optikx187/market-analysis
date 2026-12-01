@@ -1,7 +1,8 @@
 import pytest
-from pydantic import ValidationError
-
+from app import main
 from app.config import Settings
+from fastapi.testclient import TestClient
+from pydantic import ValidationError
 
 SANDBOX_ENDPOINTS = {
     "BINANCE_REST_URL": "https://binance.invalid/api/v3",
@@ -41,6 +42,69 @@ def test_allowed_origins_are_explicit() -> None:
         "https://market.lab.example",
         "https://admin.lab.example",
     ]
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["*", "https://market.lab.example/path", "file://market.lab.example"],
+)
+def test_allowed_origins_reject_wildcards_paths_and_unsafe_schemes(
+    value: str,
+) -> None:
+    with pytest.raises(ValueError, match="Invalid allowed origin"):
+        _ = Settings(
+            ALLOWED_ORIGINS=value,
+            _env_file=None,
+        ).allowed_origins
+
+
+def test_data_service_accepts_only_declared_callers() -> None:
+    configured = Settings(
+        EDGE_INTERNAL_TOKEN="edge",
+        QUANT_ENGINE_INTERNAL_TOKEN="quant",
+        PORTFOLIO_ENGINE_INTERNAL_TOKEN="portfolio",
+        _env_file=None,
+    )
+
+    assert configured.internal_allowed_callers == {
+        "edge": "edge",
+        "quant-engine": "quant",
+        "portfolio-engine": "portfolio",
+    }
+
+
+@pytest.mark.parametrize("value", [1_023, 10_485_761])
+def test_request_body_limit_fails_during_settings_load(value: int) -> None:
+    with pytest.raises(ValidationError):
+        Settings(
+            INTERNAL_MAX_REQUEST_BODY_BYTES=value,
+            _env_file=None,
+        )
+
+
+def test_cors_preflight_allows_only_configured_origin() -> None:
+    client = TestClient(main.app)
+    preflight = {
+        "Access-Control-Request-Method": "GET",
+        "Access-Control-Request-Headers": "authorization,content-type",
+    }
+
+    allowed = client.options(
+        "/api/assets",
+        headers={**preflight, "Origin": "http://localhost:3000"},
+    )
+    denied = client.options(
+        "/api/assets",
+        headers={**preflight, "Origin": "https://evil.example"},
+    )
+
+    assert allowed.status_code == 200
+    assert (
+        allowed.headers["access-control-allow-origin"]
+        == "http://localhost:3000"
+    )
+    assert denied.status_code == 400
+    assert "access-control-allow-origin" not in denied.headers
 
 
 def test_postgresql_backend_requires_postgresql_url() -> None:

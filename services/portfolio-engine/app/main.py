@@ -43,13 +43,20 @@ from app.financial import (
     uuid7,
 )
 from app.migration_state import validate_schema
+from app.service_auth import (
+    ServiceBoundaryMiddleware,
+    service_headers,
+    validate_service_auth_configuration,
+)
 from app.models import (
     Trade, TradeStatus, SignalDirection, Portfolio, EquitySnapshot, AlertLog, CredentialSecret, User,
     TradeExecution, TradeJournal, ExecutionKind, PaperOrder, PaperOrderEvent, PaperOrderFill,
     RiskSnapshot,
     ActionItem, DashboardPreference, LiveTradingControl, LiveOrder, LiveOrderFill,
-    LiveExecutionAudit, _utc_now,
+    LiveExecutionAudit, Organization, OrganizationAccessAudit,
+    OrganizationMembership, _utc_now,
 )
+from app import organizations
 from app import action_items as actions
 from app import attribution as attribution_math
 from app import paper_orders as paper
@@ -228,6 +235,10 @@ PROVIDER_KEYS = {
         "SMS_TO_NUMBER",
     ],
 }
+CREDENTIAL_PROVIDERS_BY_SERVICE = {
+    "data-ingestion": {"alpaca", "binance"},
+    "notification-gateway": {"discord", "email", "slack", "sms", "telegram"},
+}
 
 LOSS_TOLERANCE_KEY = "LOSS_TOLERANCE_PCT"
 
@@ -261,9 +272,14 @@ def _credential_cipher() -> CredentialCipher:
 
 
 def _credential_store_ready() -> None:
-    if not settings.INTERNAL_SERVICE_TOKEN.strip():
+    if (
+        settings.INTERNAL_SERVICE_AUTH_MODE.strip().lower()
+        == "development-disabled"
+        and not settings.INTERNAL_SERVICE_TOKEN.strip()
+    ):
         raise CredentialConfigurationError(
-            "INTERNAL_SERVICE_TOKEN is required for encrypted credential distribution"
+            "INTERNAL_SERVICE_TOKEN is required for compatibility-mode "
+            "credential distribution"
         )
     _credential_cipher()
 
@@ -348,6 +364,19 @@ async def get_or_create_portfolio(db: AsyncSession) -> Portfolio:
         return result.scalar_one()
 
 
+def _internal_headers() -> dict[str, str]:
+    if (
+        settings.INTERNAL_SERVICE_AUTH_MODE.strip().lower()
+        == "development-disabled"
+        and not settings.PORTFOLIO_ENGINE_INTERNAL_TOKEN.strip()
+    ):
+        return {}
+    return service_headers(
+        "portfolio-engine",
+        settings.PORTFOLIO_ENGINE_INTERNAL_TOKEN,
+    )
+
+
 def _risk_limits() -> RiskLimits:
     env = _read_env(_find_env_path())
 
@@ -397,7 +426,7 @@ async def _fetch_return_series(tickers: set[str]) -> dict[str, dict[str, float]]
             logger.warning("Correlation data unavailable for %s: %s", ticker, exc)
             return ticker, {}
 
-    async with httpx.AsyncClient() as client:
+    async with httpx.AsyncClient(headers=_internal_headers()) as client:
         results = await asyncio.gather(*(fetch_one(client, ticker) for ticker in sorted(tickers)))
     return dict(results)
 
@@ -586,6 +615,19 @@ async def _initialize_live_control() -> None:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     validate_auth_configuration()
+    validate_service_auth_configuration(
+        mode=settings.INTERNAL_SERVICE_AUTH_MODE,
+        deployment_profile=settings.DEPLOYMENT_PROFILE,
+        allowed_callers=settings.internal_allowed_callers,
+    )
+    if (
+        settings.AUTH_ENABLED
+        and settings.INTERNAL_SERVICE_AUTH_MODE.strip().lower()
+        == "development-disabled"
+    ):
+        raise RuntimeError(
+            "Authenticated deployments require internal service authentication"
+        )
     await validate_schema()
     await _initialize_credential_store()
     await _initialize_live_control()
@@ -596,7 +638,19 @@ app = FastAPI(title="Portfolio Engine Service", version="2.0.0", lifespan=lifesp
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.allowed_origins, allow_credentials=True,
-    allow_methods=["*"], allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=[
+        "Authorization",
+        "Content-Type",
+        "X-Live-Operator-Token",
+        "X-Settings-Operator-Token",
+    ],
+)
+app.add_middleware(
+    ServiceBoundaryMiddleware,
+    mode=settings.INTERNAL_SERVICE_AUTH_MODE,
+    allowed_callers=settings.internal_allowed_callers,
+    max_body_bytes=settings.INTERNAL_MAX_REQUEST_BODY_BYTES,
 )
 
 PUBLIC_API_PATHS = {
@@ -1270,7 +1324,7 @@ async def close_trade(trade_id: str, payload: CloseTradeInput, db: AsyncSession 
 async def _fetch_candles(ticker: str, interval: str) -> list[dict[str, object]]:
     """Fetch candles for excursion math, returning an empty list when unavailable."""
     try:
-        async with httpx.AsyncClient() as client:
+        async with httpx.AsyncClient(headers=_internal_headers()) as client:
             response = await client.get(
                 f"{settings.DATA_INGESTION_URL}/api/candles/{ticker}",
                 params={"interval": interval},
@@ -2801,7 +2855,7 @@ async def process_paper_orders(
 async def _get_json(url: str, params: Optional[dict[str, object]] = None) -> dict[str, object]:
     """Fetch a service payload, returning ``{"error": ...}`` instead of raising."""
     try:
-        async with httpx.AsyncClient() as client:
+        async with httpx.AsyncClient(headers=_internal_headers()) as client:
             response = await client.get(url, params=params, timeout=8)
             response.raise_for_status()
             payload = response.json()
@@ -3581,25 +3635,49 @@ async def save_credentials(
     }
 
 
-def _require_internal_service(request: Request) -> None:
+def _require_internal_service(request: Request) -> Optional[str]:
+    if settings.INTERNAL_SERVICE_AUTH_MODE.strip().lower() == "required":
+        identity = request.headers.get("X-Service-Identity", "")
+        if identity not in {"data-ingestion", "notification-gateway"}:
+            raise HTTPException(
+                403,
+                "Caller is not permitted to access provider credentials",
+            )
+        presented = request.headers.get("X-Internal-Service-Token", "")
+        expected = settings.internal_allowed_callers.get(identity, "")
+        if not presented or not any(
+            hmac.compare_digest(presented, token.strip())
+            for token in expected.split(",")
+            if token.strip()
+        ):
+            raise HTTPException(401, "Missing or invalid internal service token")
+        return identity
     configured_token = settings.INTERNAL_SERVICE_TOKEN.strip()
     presented_token = request.headers.get("X-Internal-Service-Token", "")
     if not configured_token:
         raise HTTPException(403, "Internal service authentication is not configured")
     if not presented_token or not hmac.compare_digest(presented_token, configured_token):
         raise HTTPException(401, "Missing or invalid internal service token")
+    return None
 
 
-@app.get(
-    "/internal/credentials/{provider}",
-    dependencies=[Depends(_require_internal_service)],
-)
+@app.get("/internal/credentials/{provider}")
 async def internal_provider_credentials(
     provider: str,
+    caller: Optional[str] = Depends(_require_internal_service),
     db: AsyncSession = Depends(get_db),
 ):
-    values = await _decrypted_credentials(db, provider.strip().lower())
-    allowed = PROVIDER_KEYS[provider.strip().lower()]
+    normalized_provider = provider.strip().lower()
+    if (
+        caller is not None
+        and normalized_provider not in CREDENTIAL_PROVIDERS_BY_SERVICE[caller]
+    ):
+        raise HTTPException(
+            403,
+            "Caller is not permitted to access this credential provider",
+        )
+    values = await _decrypted_credentials(db, normalized_provider)
+    allowed = PROVIDER_KEYS[normalized_provider]
     return {key: values[key] for key in allowed if key in values}
 
 
@@ -3617,7 +3695,10 @@ async def onboarding_status(db: AsyncSession = Depends(get_db)):
     )
     has_any_asset = False
     try:
-        async with httpx.AsyncClient(timeout=5) as client:
+        async with httpx.AsyncClient(
+            timeout=5,
+            headers=_internal_headers(),
+        ) as client:
             resp = await client.get(f"{settings.DATA_INGESTION_URL}/api/assets")
             if resp.status_code == 200:
                 has_any_asset = len(resp.json()) > 0
@@ -3853,12 +3934,29 @@ async def trade_recommendation(
 class RegisterRequest(BaseModel):
     username: str
     password: str
-    display_name: Optional[str] = None
+    display_name: Optional[str] = Field(default=None, max_length=200)
 
 
 class LoginRequest(BaseModel):
     username: str
     password: str
+
+
+class OrganizationCreateRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+
+
+class OrganizationInvitationRequest(BaseModel):
+    username: str = Field(min_length=1, max_length=100)
+    role: str
+
+
+class OrganizationInvitationAcceptRequest(BaseModel):
+    token: str = Field(min_length=20, max_length=200)
+
+
+class OrganizationMembershipUpdateRequest(BaseModel):
+    role: str
 
 
 @app.post("/api/auth/register")
@@ -3875,6 +3973,13 @@ async def register(req: RegisterRequest, db: AsyncSession = Depends(get_db)):
         display_name=req.display_name or req.username,
     )
     db.add(user)
+    await db.flush()
+    await organizations.create_owned_organization(
+        db,
+        user_key=str(user.id),
+        username=user.username,
+        display_name=user.display_name or user.username,
+    )
     await db.commit()
     await db.refresh(user)
     token = create_token(str(user.id), user.username)
@@ -3912,6 +4017,277 @@ async def auth_session():
     return {
         "auth_enabled": settings.AUTH_ENABLED,
         "user_id": current_user_key(),
+    }
+
+
+@app.get("/api/organizations")
+async def get_organizations(db: AsyncSession = Depends(get_db)):
+    return {"organizations": await organizations.list_organizations(db)}
+
+
+@app.post("/api/organizations", status_code=201)
+async def create_organization(
+    request: OrganizationCreateRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    organization_name = request.name.strip()
+    if not organization_name:
+        raise HTTPException(422, "Organization name is required")
+    user_key = current_user_key() or DEFAULT_USER_KEY
+    username = "local-operator"
+    display_name = "Local operator"
+    if user_key != DEFAULT_USER_KEY:
+        user = await db.get(User, _parse_entity_id(user_key))
+        if user is None or not user.is_active:
+            raise HTTPException(403, "Active registered account required")
+        username = user.username
+        display_name = user.display_name or user.username
+    organization = await organizations.create_owned_organization(
+        db,
+        user_key=user_key,
+        username=username,
+        display_name=display_name,
+        organization_name=organization_name,
+    )
+    await db.commit()
+    await db.refresh(organization)
+    return organizations.organization_dict(organization, organizations.OWNER)
+
+
+@app.get("/api/organizations/{organization_id}")
+async def get_organization(
+    organization_id: str,
+    db: AsyncSession = Depends(get_db),
+):
+    parsed_id = organizations.parse_organization_id(organization_id)
+    membership = await organizations.require_permission(
+        db,
+        organization_id=parsed_id,
+        permission="organization.read",
+    )
+    organization = await db.get(Organization, parsed_id)
+    if organization is None:
+        raise HTTPException(404, "Organization not found")
+    return organizations.organization_dict(organization, membership.role)
+
+
+@app.get("/api/organizations/{organization_id}/members")
+async def get_organization_members(
+    organization_id: str,
+    db: AsyncSession = Depends(get_db),
+):
+    parsed_id = organizations.parse_organization_id(organization_id)
+    await organizations.require_permission(
+        db,
+        organization_id=parsed_id,
+        permission="members.read",
+    )
+    rows = (
+        await db.execute(
+            select(OrganizationMembership)
+            .where(
+                OrganizationMembership.organization_id == parsed_id,
+                OrganizationMembership.is_active.is_(True),
+            )
+            .order_by(OrganizationMembership.username)
+        )
+    ).scalars().all()
+    return {
+        "members": [
+            organizations.membership_dict(membership)
+            for membership in rows
+        ]
+    }
+
+
+@app.post(
+    "/api/organizations/{organization_id}/invitations",
+    status_code=201,
+)
+async def invite_organization_member(
+    organization_id: str,
+    request: OrganizationInvitationRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    parsed_id = organizations.parse_organization_id(organization_id)
+    invitation, token = await organizations.create_invitation(
+        db,
+        organization_id=parsed_id,
+        invitee_username=request.username.strip(),
+        role=request.role.strip().lower(),
+    )
+    return {
+        "id": str(invitation.id),
+        "organization_id": str(invitation.organization_id),
+        "username": invitation.invitee_username,
+        "role": invitation.role,
+        "expires_at": invitation.expires_at,
+        "token": token,
+    }
+
+
+@app.post("/api/organizations/invitations/accept")
+async def accept_organization_invitation(
+    request: OrganizationInvitationAcceptRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    membership = await organizations.accept_invitation(
+        db,
+        token=request.token,
+    )
+    return organizations.membership_dict(membership)
+
+
+@app.patch(
+    "/api/organizations/{organization_id}/members/{membership_id}",
+)
+async def update_organization_membership(
+    organization_id: str,
+    membership_id: str,
+    request: OrganizationMembershipUpdateRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    parsed_id = organizations.parse_organization_id(organization_id)
+    actor = await organizations.require_permission(
+        db,
+        organization_id=parsed_id,
+        permission="members.update",
+    )
+    await organizations.lock_organization(
+        db,
+        organization_id=parsed_id,
+    )
+    actor = await organizations.require_permission(
+        db,
+        organization_id=parsed_id,
+        permission="members.update",
+    )
+    role = request.role.strip().lower()
+    if role not in organizations.ROLES:
+        raise HTTPException(422, "Membership role is not permitted")
+    membership = (
+        await db.execute(
+            select(OrganizationMembership).where(
+                OrganizationMembership.id == _parse_entity_id(membership_id),
+                OrganizationMembership.organization_id == parsed_id,
+                OrganizationMembership.is_active.is_(True),
+            )
+        )
+    ).scalars().first()
+    if membership is None:
+        raise HTTPException(404, "Organization membership not found")
+    if actor.role != organizations.OWNER and (
+        membership.role in {organizations.OWNER, organizations.ADMIN}
+        or role in {organizations.OWNER, organizations.ADMIN}
+    ):
+        raise HTTPException(403, "Only an owner can manage administrators")
+    if (
+        membership.role == organizations.OWNER
+        and role != organizations.OWNER
+        and await organizations.active_owner_count(
+            db,
+            organization_id=parsed_id,
+        ) <= 1
+    ):
+        raise HTTPException(409, "The last owner cannot be downgraded")
+    membership.role = role
+    await db.commit()
+    await db.refresh(membership)
+    return organizations.membership_dict(membership)
+
+
+@app.delete(
+    "/api/organizations/{organization_id}/members/{membership_id}",
+    status_code=204,
+)
+async def remove_organization_membership(
+    organization_id: str,
+    membership_id: str,
+    db: AsyncSession = Depends(get_db),
+):
+    parsed_id = organizations.parse_organization_id(organization_id)
+    actor = await organizations.require_permission(
+        db,
+        organization_id=parsed_id,
+        permission="members.remove",
+    )
+    await organizations.lock_organization(
+        db,
+        organization_id=parsed_id,
+    )
+    actor = await organizations.require_permission(
+        db,
+        organization_id=parsed_id,
+        permission="members.remove",
+    )
+    membership = (
+        await db.execute(
+            select(OrganizationMembership).where(
+                OrganizationMembership.id == _parse_entity_id(membership_id),
+                OrganizationMembership.organization_id == parsed_id,
+                OrganizationMembership.is_active.is_(True),
+            )
+        )
+    ).scalars().first()
+    if membership is None:
+        raise HTTPException(404, "Organization membership not found")
+    if actor.role != organizations.OWNER and membership.role in {
+        organizations.OWNER,
+        organizations.ADMIN,
+    }:
+        raise HTTPException(403, "Only an owner can remove administrators")
+    if (
+        membership.role == organizations.OWNER
+        and await organizations.active_owner_count(
+            db,
+            organization_id=parsed_id,
+        ) <= 1
+    ):
+        raise HTTPException(409, "The last owner cannot be removed")
+    membership.is_active = False
+    await organizations.revoke_pending_invitations(
+        db,
+        organization_id=parsed_id,
+        invitee_username=membership.username,
+    )
+    await db.commit()
+    return None
+
+
+@app.get("/api/organizations/{organization_id}/access-audit")
+async def get_organization_access_audit(
+    organization_id: str,
+    db: AsyncSession = Depends(get_db),
+):
+    parsed_id = organizations.parse_organization_id(organization_id)
+    await organizations.require_permission(
+        db,
+        organization_id=parsed_id,
+        permission="audit.read",
+    )
+    rows = (
+        await db.execute(
+            select(OrganizationAccessAudit)
+            .where(OrganizationAccessAudit.organization_id == parsed_id)
+            .order_by(desc(OrganizationAccessAudit.created_at))
+            .limit(100)
+        )
+    ).scalars().all()
+    return {
+        "events": [
+            {
+                "id": str(row.id),
+                "actor_user_key": row.actor_user_key,
+                "action": row.action,
+                "outcome": row.outcome,
+                "required_roles": [
+                    role for role in row.required_roles.split(",") if role
+                ],
+                "detail": row.detail,
+                "created_at": row.created_at,
+            }
+            for row in rows
+        ]
     }
 
 

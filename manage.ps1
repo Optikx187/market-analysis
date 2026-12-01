@@ -297,7 +297,7 @@ function Assert-BaseUrl([string]$Url) {
 }
 
 function Initialize-Secret {
-    $code = "import base64, os, secrets; print('CREDENTIAL_ENCRYPTION_KEYS=' + base64.urlsafe_b64encode(os.urandom(32)).decode()); print('INTERNAL_SERVICE_TOKEN=' + secrets.token_urlsafe(32)); print('SETTINGS_OPERATOR_TOKEN=' + secrets.token_urlsafe(32)); print('JWT_SECRET=' + secrets.token_hex(32)); print('LIVE_OPERATOR_TOKEN=' + secrets.token_urlsafe(32))"
+    $code = "import base64, os, secrets; print('CREDENTIAL_ENCRYPTION_KEYS=' + base64.urlsafe_b64encode(os.urandom(32)).decode()); print('INTERNAL_SERVICE_TOKEN=' + secrets.token_urlsafe(32)); print('EDGE_INTERNAL_TOKEN=' + secrets.token_urlsafe(32)); print('DATA_INGESTION_INTERNAL_TOKEN=' + secrets.token_urlsafe(32)); print('QUANT_ENGINE_INTERNAL_TOKEN=' + secrets.token_urlsafe(32)); print('PORTFOLIO_ENGINE_INTERNAL_TOKEN=' + secrets.token_urlsafe(32)); print('NOTIFICATION_GATEWAY_INTERNAL_TOKEN=' + secrets.token_urlsafe(32)); print('SETTINGS_OPERATOR_TOKEN=' + secrets.token_urlsafe(32)); print('JWT_SECRET=' + secrets.token_hex(32)); print('LIVE_OPERATOR_TOKEN=' + secrets.token_urlsafe(32))"
     $generated = & docker run --rm python:3.12-slim python -c $code
     if ($LASTEXITCODE -ne 0) {
         Fail "Unable to generate deployment secrets with Docker."
@@ -1326,6 +1326,7 @@ function Update-App([string[]]$Arguments) {
         Write-Output "Warning: continuing upgrade after backup failure by explicit operator override."
     }
     Invoke-Checked -File "git" -Arguments @("pull", "--ff-only")
+    Initialize-Secret
     Invoke-Compose -Arguments @("build", "--pull")
     Invoke-Migrations
     Invoke-Compose -Arguments @("up", "-d")

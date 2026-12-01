@@ -25,6 +25,7 @@ from app.market_calendar import (
 )
 from app.migration_state import validate_schema
 from app.scanner_store import SCANNER_KEY, ScannerStore
+from app.service_auth import validate_service_auth_configuration
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -197,6 +198,13 @@ async def run_once(
 
 
 async def run_worker() -> None:
+    validate_service_auth_configuration(
+        mode=settings.INTERNAL_SERVICE_AUTH_MODE,
+        deployment_profile=settings.DEPLOYMENT_PROFILE,
+        allowed_callers={
+            "quant-engine": settings.QUANT_ENGINE_INTERNAL_TOKEN,
+        },
+    )
     validate_schema(settings.research_database_url)
     stores = initialize_scanner_stores()
     definitions = schedule_definitions(

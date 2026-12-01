@@ -37,6 +37,12 @@ cp "$ROOT_DIR/.env.example" "$ENV_FILE"
 cat >>"$ENV_FILE" <<'EOF'
 CREDENTIAL_ENCRYPTION_KEYS=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
 INTERNAL_SERVICE_TOKEN=verification-internal-token
+INTERNAL_SERVICE_AUTH_MODE=required
+EDGE_INTERNAL_TOKEN=verification-edge-internal-token-0001
+DATA_INGESTION_INTERNAL_TOKEN=verification-data-ingestion-token-0001
+QUANT_ENGINE_INTERNAL_TOKEN=verification-quant-engine-token-0001
+PORTFOLIO_ENGINE_INTERNAL_TOKEN=verification-portfolio-engine-token-0001
+NOTIFICATION_GATEWAY_INTERNAL_TOKEN=verification-notification-gateway-token-0001
 SETTINGS_OPERATOR_TOKEN=verification-settings-token
 JWT_SECRET=verification-only-jwt-secret-at-least-32-characters
 LIVE_OPERATOR_TOKEN=verification-live-token
@@ -55,13 +61,34 @@ done
 "${COMPOSE[@]}" exec -T data-ingestion python - <<'PY'
 import httpx
 
+headers = {
+    "X-Service-Identity": "edge",
+    "X-Internal-Service-Token": "verification-edge-internal-token-0001",
+}
 health = httpx.get("http://localhost:8000/health", timeout=10)
 health.raise_for_status()
 assert health.json()["service"] == "data-ingestion"
 
+assert httpx.get(
+    "http://localhost:8000/api/quotes/BTC",
+    params={"asset_type": "crypto"},
+    timeout=10,
+).status_code == 401
+assert httpx.get(
+    "http://localhost:8000/api/quotes/BTC",
+    params={"asset_type": "crypto"},
+    headers={
+        "X-Service-Identity": "notification-gateway",
+        "X-Internal-Service-Token": (
+            "verification-notification-gateway-token-0001"
+        ),
+    },
+    timeout=10,
+).status_code == 401
 quote = httpx.get(
     "http://localhost:8000/api/quotes/BTC",
     params={"asset_type": "crypto"},
+    headers=headers,
     timeout=10,
 )
 quote.raise_for_status()
@@ -74,6 +101,10 @@ PY
 "${COMPOSE[@]}" exec -T notification-gateway python - <<'PY'
 import httpx
 
+headers = {
+    "X-Service-Identity": "edge",
+    "X-Internal-Service-Token": "verification-edge-internal-token-0001",
+}
 health = httpx.get("http://localhost:8003/health", timeout=10)
 health.raise_for_status()
 assert health.json()["notification_mode"] == "fake"
@@ -81,12 +112,14 @@ assert health.json()["notification_mode"] == "fake"
 response = httpx.post(
     "http://localhost:8003/api/notify/test",
     json={"message": "CI sandbox smoke"},
+    headers=headers,
     timeout=10,
 )
 response.raise_for_status()
 
 deliveries = httpx.get(
     "http://localhost:8003/api/notify/sandbox-deliveries",
+    headers=headers,
     timeout=10,
 )
 deliveries.raise_for_status()
@@ -103,6 +136,9 @@ assert payload["deployment_profile"] == "sandbox"
 assert payload["live_trading_enabled"] is False
 PY
 
+"${COMPOSE[@]}" exec -T frontend wget -qO- \
+  http://127.0.0.1/api/assets >/dev/null
+
 python - "$ARTIFACT_DIR/sandbox-smoke.json" <<'PY'
 import json
 import sys
@@ -116,8 +152,11 @@ Path(sys.argv[1]).write_text(
             "checks": [
                 "compose-config",
                 "service-readiness",
+                "unauthenticated-api-rejection",
+                "cross-service-api-rejection",
                 "fake-market-quote",
                 "fake-notification-delivery",
+                "edge-authenticated-proxy",
                 "live-trading-disabled",
             ],
         },

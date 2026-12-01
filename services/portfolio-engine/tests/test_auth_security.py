@@ -62,6 +62,26 @@ def test_auth_enabled_startup_fails_closed_with_default_secret(
             pass
 
 
+def test_authenticated_startup_rejects_internal_auth_compatibility(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(settings, "AUTH_ENABLED", True)
+    monkeypatch.setattr(settings, "JWT_SECRET", STRONG_SECRET)
+    monkeypatch.setattr(settings, "JWT_ALGORITHM", "HS256")
+    monkeypatch.setattr(
+        settings,
+        "INTERNAL_SERVICE_AUTH_MODE",
+        "development-disabled",
+    )
+
+    with pytest.raises(
+        RuntimeError,
+        match="require internal service authentication",
+    ):
+        with TestClient(main.app):
+            pass
+
+
 def test_auth_configuration_allows_disabled_auth_and_strong_secret(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -73,6 +93,18 @@ def test_auth_configuration_allows_disabled_auth_and_strong_secret(
     monkeypatch.setattr(settings, "JWT_SECRET", STRONG_SECRET)
     monkeypatch.setattr(settings, "JWT_ALGORITHM", "HS256")
     auth.validate_auth_configuration()
+
+
+def test_multi_user_auth_requires_organization_enforcement(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(settings, "AUTH_ENABLED", True)
+    monkeypatch.setattr(settings, "ORGANIZATION_ENFORCEMENT_ENABLED", False)
+    monkeypatch.setattr(settings, "JWT_SECRET", STRONG_SECRET)
+    monkeypatch.setattr(settings, "JWT_ALGORITHM", "HS256")
+
+    with pytest.raises(RuntimeError, match="ORGANIZATION_ENFORCEMENT_ENABLED"):
+        auth.validate_auth_configuration()
 
 
 def test_tokens_reject_tampering_expiration_and_invalid_claims(

@@ -704,6 +704,7 @@ Authentication is optional:
 
 ```dotenv
 AUTH_ENABLED=false
+ORGANIZATION_ENFORCEMENT_ENABLED=true
 JWT_SECRET=
 JWT_ALGORITHM=HS256
 JWT_EXPIRY_HOURS=24
@@ -716,6 +717,11 @@ When enabled:
 - `JWT_SECRET` must contain at least 32 bytes of non-default material;
 - `JWT_ALGORITHM` must be `HS256`;
 - users register or sign in through the UI or auth API;
+- each user receives an owned default organization;
+- owners and admins manage organization memberships and one-time invitations
+  from **Settings → Organizations & access**;
+- roles are explicit (`owner`, `admin`, `operator`, `analyst`, `viewer`) and
+  permissions deny by default;
 - protected portfolio APIs require a bearer token;
 - portfolio/trade/order records are scoped to the authenticated user;
 - signing out or closing the tab clears the frontend session.
@@ -726,9 +732,43 @@ Generate a JWT secret:
 docker run --rm python:3.12-slim python -c "import secrets; print(secrets.token_hex(32))"
 ```
 
-For any remote deployment, terminate TLS at a trusted reverse proxy or load balancer, restrict network access, and enable authentication.
+For any remote deployment, terminate TLS at a trusted reverse proxy or load balancer, restrict network access, and enable authentication. Keep `ORGANIZATION_ENFORCEMENT_ENABLED=true` whenever authentication is enabled. It may only be disabled for an auth-disabled, single-operator compatibility deployment.
 
-The current user model is not yet a complete commercial tenancy system. It does not provide organizations, roles, subscription plans, quotas, or per-tenant notification destinations.
+Existing users receive an owned default organization during migration. The
+organization migration is additive; rollback requires restoring the verified
+pre-migration backup so membership and access-audit history are not silently
+discarded. Organization roles are now available, while subscription plans,
+quotas, and tenant-owned notification destinations remain future work.
+
+## Internal service authentication
+
+Docker Compose publishes only the frontend/nginx edge. Every backend request
+outside `/health` and `/ready` requires a scoped service identity and token:
+
+```dotenv
+INTERNAL_SERVICE_AUTH_MODE=required
+EDGE_INTERNAL_TOKEN=
+DATA_INGESTION_INTERNAL_TOKEN=
+QUANT_ENGINE_INTERNAL_TOKEN=
+PORTFOLIO_ENGINE_INTERNAL_TOKEN=
+NOTIFICATION_GATEWAY_INTERNAL_TOKEN=
+INTERNAL_MAX_REQUEST_BODY_BYTES=1048576
+```
+
+`manage install` and `python scripts/setup.py` generate these tokens. Each token
+value may contain `current,previous` values during rotation; callers use the
+first value while receivers accept both. Never reuse a provider, user JWT, or
+live-operator credential as a service token.
+
+Direct source development can explicitly set
+`INTERNAL_SERVICE_AUTH_MODE=development-disabled`. This compatibility mode is
+not enabled by Compose and is rejected by the multi-worker profile. Backend
+ports must remain private even in compatibility mode.
+
+`ALLOWED_ORIGINS` is an explicit comma-separated origin allowlist. Wildcards,
+embedded credentials, paths, query strings, and non-HTTP(S) schemes fail
+closed. See [the internal service authentication contract](docs/architecture/internal-service-auth.md)
+for the caller matrix, rotation, migration, and rollback procedure.
 
 ## Credentials and key rotation
 
