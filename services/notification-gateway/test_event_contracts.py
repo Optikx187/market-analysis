@@ -64,6 +64,19 @@ def test_unknown_version_is_persisted_to_redacted_quarantine(
     assert reloaded.records[0]["reason"] == "unsupported_schema_version"
 
 
+def test_non_string_versions_are_quarantined_without_server_errors(
+    tmp_path: Path,
+) -> None:
+    for index, version in enumerate(({}, [])):
+        event = _fixture("incident.json")
+        event["schema_version"] = version
+
+        result = _consumer(tmp_path / str(index)).consume(event)
+
+        assert result.status == "quarantined"
+        assert result.quarantine["reason"] == "unsupported_schema_version"
+
+
 def test_incompatible_event_is_quarantined_instead_of_guessed(tmp_path: Path) -> None:
     consumer = _consumer(tmp_path)
     event = _fixture("operation.json")
@@ -93,6 +106,38 @@ def test_sensitive_fields_are_redacted_from_accepted_events(tmp_path: Path) -> N
     ]
 
 
+def test_many_secret_values_are_redacted_in_one_pass(tmp_path: Path) -> None:
+    consumer = _consumer(tmp_path)
+    event = _fixture("recommendation.json")
+    secrets = [f"sandbox-secret-{index:04d}" for index in range(1_000)]
+    event["payload"]["data"]["evidence"][0]["credentials"] = secrets
+    event["summary"]["body"] = f"{secrets[0]} and {secrets[-1]}"
+
+    result = consumer.consume(event)
+
+    assert result.status == "accepted"
+    assert result.event["payload"]["data"]["evidence"][0]["credentials"] == (
+        "[REDACTED]"
+    )
+    assert result.event["summary"]["body"] == "[REDACTED] and [REDACTED]"
+
+
+def test_redaction_cannot_expand_an_event_past_schema_limits(
+    tmp_path: Path,
+) -> None:
+    consumer = _consumer(tmp_path)
+    event = _fixture("recommendation.json")
+    event["payload"]["data"]["evidence"][0]["api_token"] = "abcd"
+    event["summary"]["body"] = ("x" * 1_995) + " abcd"
+
+    result = consumer.consume(event)
+
+    assert result.status == "quarantined"
+    assert result.quarantine["reason"].startswith(
+        "redacted_schema_validation_failed:summary.body:maxLength"
+    )
+
+
 def test_unsafe_deep_links_and_invalid_expiry_are_quarantined(
     tmp_path: Path,
 ) -> None:
@@ -106,6 +151,26 @@ def test_unsafe_deep_links_and_invalid_expiry_are_quarantined(
 
     assert link_result.quarantine["reason"] == "unsafe_deep_link"
     assert expiry_result.quarantine["reason"] == "event_expiry_must_follow_occurrence"
+
+
+def test_naive_timestamps_and_malformed_links_are_quarantined(
+    tmp_path: Path,
+) -> None:
+    naive = _fixture("recommendation.json")
+    naive["occurred_at"] = "2026-01-15T16:00:00"
+    naive["expires_at"] = "2026-01-16T16:00:00"
+    spaced_link = _fixture("recommendation.json")
+    spaced_link["deep_links"][0]["url"] = "/analysis/bad link"
+    malformed_host = _fixture("recommendation.json")
+    malformed_host["deep_links"][0]["url"] = "https://[invalid"
+
+    naive_result = _consumer(tmp_path / "naive").consume(naive)
+    spaced_result = _consumer(tmp_path / "space").consume(spaced_link)
+    host_result = _consumer(tmp_path / "host").consume(malformed_host)
+
+    assert naive_result.quarantine["reason"] == "invalid_event_timestamps"
+    assert spaced_result.quarantine["reason"] == "unsafe_deep_link"
+    assert host_result.quarantine["reason"] == "unsafe_deep_link"
 
 
 def test_deduplication_key_is_stable_and_payload_sensitive() -> None:
@@ -159,9 +224,15 @@ def test_event_validation_endpoint_accepts_or_quarantines_without_delivery(
 
     accepted = client.post("/api/events/validate", json=valid)
     quarantined = client.post("/api/events/validate", json=unknown)
+    malformed = client.post(
+        "/api/events/validate",
+        json={**_fixture("recommendation.json"), "schema_version": {}},
+    )
 
     assert accepted.status_code == 200
     assert accepted.json()["status"] == "accepted"
     assert quarantined.status_code == 202
     assert quarantined.json()["status"] == "quarantined"
+    assert malformed.status_code == 202
+    assert malformed.json()["status"] == "quarantined"
     assert main._fake_deliveries == deliveries_before

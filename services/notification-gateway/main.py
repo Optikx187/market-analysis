@@ -320,7 +320,7 @@ async def health():
 
 
 @app.post("/api/events/validate")
-async def validate_event_envelope(payload: dict[str, Any]):
+def validate_event_envelope(payload: dict[str, Any]):
     """Validate and redact an event without invoking any provider adapter."""
     result = _event_consumer.consume(payload)
     status_code = 200 if result.status == "accepted" else 202

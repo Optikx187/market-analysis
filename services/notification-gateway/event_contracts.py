@@ -12,6 +12,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+from threading import Lock
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -147,6 +148,19 @@ def _sensitive_values(value: Any) -> set[str]:
 def redact_sensitive_fields(value: Mapping[str, Any]) -> tuple[dict[str, Any], list[str]]:
     """Redact secret-like fields and any duplicate secret values from an event."""
     secret_values = _sensitive_values(value)
+    secret_pattern = (
+        re.compile(
+            "|".join(
+                re.escape(secret)
+                for secret in sorted(
+                    secret_values,
+                    key=lambda secret: (-len(secret), secret),
+                )
+            )
+        )
+        if secret_values
+        else None
+    )
     paths: list[str] = []
 
     def redact(node: Any, path: str) -> Any:
@@ -166,10 +180,9 @@ def redact_sensitive_fields(value: Mapping[str, Any]) -> tuple[dict[str, Any], l
                 for index, child in enumerate(node)
             ]
         if isinstance(node, str):
-            redacted = node
-            for secret in sorted(secret_values, key=len, reverse=True):
-                redacted = redacted.replace(secret, _REDACTED)
-            return redacted
+            if secret_pattern is None:
+                return node
+            return secret_pattern.sub(_REDACTED, node)
         return copy.deepcopy(node)
 
     redacted = redact(value, "")
@@ -184,7 +197,10 @@ def redact_sensitive_fields(value: Mapping[str, Any]) -> tuple[dict[str, Any], l
 def _parse_timestamp(value: object) -> datetime:
     if not isinstance(value, str):
         raise TypeError("timestamp must be a string")
-    return datetime.fromisoformat(value.replace("Z", "+00:00"))  # noqa: FURB162
+    parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))  # noqa: FURB162
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        raise ValueError("timestamp must include a UTC offset")
+    return parsed
 
 
 def _semantic_error(event: Mapping[str, Any]) -> str | None:
@@ -206,7 +222,12 @@ def _semantic_error(event: Mapping[str, Any]) -> str | None:
         url = link.get("url") if isinstance(link, Mapping) else None
         if not isinstance(url, str):
             return "invalid_deep_link"
-        parsed = urlsplit(url)
+        if any(character.isspace() or ord(character) < 32 for character in url):
+            return "unsafe_deep_link"
+        try:
+            parsed = urlsplit(url)
+        except ValueError:
+            return "unsafe_deep_link"
         relative_path = (
             not parsed.scheme
             and not parsed.netloc
@@ -256,6 +277,7 @@ class EventQuarantine:
     def __init__(self, path: Path | None = None, max_records: int = 500) -> None:
         self.path = path
         self.max_records = max_records
+        self._lock = Lock()
         self._records: list[dict[str, Any]] = []
         if path and path.is_file():
             recent_lines: deque[str] = deque(maxlen=max_records)
@@ -271,7 +293,8 @@ class EventQuarantine:
 
     @property
     def records(self) -> tuple[dict[str, Any], ...]:
-        return tuple(copy.deepcopy(self._records))
+        with self._lock:
+            return tuple(copy.deepcopy(self._records))
 
     def add(
         self,
@@ -289,15 +312,16 @@ class EventQuarantine:
             "redacted_fields": redacted_fields,
             "event": redacted_event,
         }
-        if self.path:
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            with self.path.open("a", encoding="utf-8") as output:
-                output.write(json.dumps(record, sort_keys=True) + "\n")
-                output.flush()
-                os.fsync(output.fileno())
-        self._records.append(record)
-        if len(self._records) > self.max_records:
-            self._records.pop(0)
+        with self._lock:
+            if self.path:
+                self.path.parent.mkdir(parents=True, exist_ok=True)
+                with self.path.open("a", encoding="utf-8") as output:
+                    output.write(json.dumps(record, sort_keys=True) + "\n")
+                    output.flush()
+                    os.fsync(output.fileno())
+            self._records.append(record)
+            if len(self._records) > self.max_records:
+                self._records.pop(0)
         return copy.deepcopy(record)
 
 
@@ -319,7 +343,10 @@ class EventContractConsumer:
         if not isinstance(event, Mapping):
             raise TypeError("event must be a mapping")
         version = event.get("schema_version")
-        if version not in SUPPORTED_ENVELOPE_VERSIONS:
+        if (
+            not isinstance(version, str)
+            or version not in SUPPORTED_ENVELOPE_VERSIONS
+        ):
             return self._quarantine("unsupported_schema_version", event)
 
         error = _schema_error(self.validator, event)
@@ -330,6 +357,12 @@ class EventContractConsumer:
             return self._quarantine(semantic_error, event)
 
         redacted_event, _ = redact_sensitive_fields(event)
+        redacted_error = _schema_error(self.validator, redacted_event)
+        if redacted_error:
+            return self._quarantine(
+                f"redacted_{redacted_error}",
+                event,
+            )
         return EventValidationResult(
             status="accepted",
             event=redacted_event,
