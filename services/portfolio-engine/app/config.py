@@ -3,7 +3,7 @@ import uuid
 from typing import Optional
 from urllib.parse import urlparse
 
-from pydantic import model_validator
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings
 
 
@@ -63,7 +63,11 @@ class Settings(BaseSettings):
     QUANT_ENGINE_INTERNAL_TOKEN: str = ""
     PORTFOLIO_ENGINE_INTERNAL_TOKEN: str = ""
     NOTIFICATION_GATEWAY_INTERNAL_TOKEN: str = ""
-    INTERNAL_MAX_REQUEST_BODY_BYTES: int = 1_048_576
+    INTERNAL_MAX_REQUEST_BODY_BYTES: int = Field(
+        default=1_048_576,
+        ge=1_024,
+        le=10_485_760,
+    )
     DEPLOYMENT_PROFILE: str = "single-node"
     PUBLIC_BASE_URL: str = "http://localhost:3000"
     ALLOWED_ORIGINS: str = "http://localhost:3000,http://127.0.0.1:3000"

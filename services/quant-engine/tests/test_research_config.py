@@ -26,6 +26,15 @@ def test_quant_service_accepts_only_edge_and_portfolio() -> None:
     }
 
 
+@pytest.mark.parametrize("value", [1_023, 10_485_761])
+def test_request_body_limit_fails_during_settings_load(value: int) -> None:
+    with pytest.raises(ValidationError):
+        Settings(
+            INTERNAL_MAX_REQUEST_BODY_BYTES=value,
+            _env_file=None,
+        )
+
+
 def test_quant_internal_calls_use_quant_identity(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

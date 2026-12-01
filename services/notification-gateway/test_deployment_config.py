@@ -22,3 +22,12 @@ def test_notification_service_accepts_only_edge_and_quant() -> None:
         "edge": "edge",
         "quant-engine": "quant",
     }
+
+
+@pytest.mark.parametrize("value", [1_023, 10_485_761])
+def test_request_body_limit_fails_during_settings_load(value: int) -> None:
+    with pytest.raises(ValueError):
+        main.Settings(
+            INTERNAL_MAX_REQUEST_BODY_BYTES=value,
+            _env_file=None,
+        )

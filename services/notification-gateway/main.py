@@ -14,7 +14,7 @@ from urllib.parse import urlparse
 import httpx
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, model_validator
+from pydantic import BaseModel, Field, model_validator
 from pydantic_settings import BaseSettings
 
 from credentials import get_provider_credentials
@@ -36,7 +36,11 @@ class Settings(BaseSettings):
     QUANT_ENGINE_INTERNAL_TOKEN: str = ""
     PORTFOLIO_ENGINE_INTERNAL_TOKEN: str = ""
     NOTIFICATION_GATEWAY_INTERNAL_TOKEN: str = ""
-    INTERNAL_MAX_REQUEST_BODY_BYTES: int = 1_048_576
+    INTERNAL_MAX_REQUEST_BODY_BYTES: int = Field(
+        default=1_048_576,
+        ge=1_024,
+        le=10_485_760,
+    )
     SMTP_PORT: int = 587
     NOTIFY_TELEGRAM_ENABLED: bool = True
     NOTIFY_DISCORD_ENABLED: bool = True
