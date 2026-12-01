@@ -485,6 +485,25 @@ The scanner:
 - produces a complete trade plan;
 - suppresses or marks ineligible opportunities that fail evidence or risk controls.
 
+## Analysis modules
+
+The quant engine exposes a local, versioned analysis registry:
+
+- `GET /api/analysis/modules` lists immutable definitions, JSON schemas,
+  supported assets/horizons, freshness requirements, versions, and the
+  current user selection;
+- `POST /api/analysis/modules/{module_key}/selection` enables/disables a
+  module and stores user configuration;
+- `POST /api/analysis/modules/{module_key}/run` validates required data,
+  executes the selected version, and persists research evidence, lineage,
+  expiry, and a normalized event;
+- `GET /api/analysis/runs/{run_id}` retrieves the immutable result.
+
+`current-signal-analysis@1.0.0` wraps the existing EMA/RSI/ATR and regime math;
+parity tests prevent silent financial changes. Analysis modules do not import
+notification or broker code. Their normalized events are research-only until
+separate portfolio risk and execution gates approve an action.
+
 Missing evidence receives no optimistic score. An opportunity must pass its out-of-sample, data-quality, regime, score, and portfolio-risk requirements before it is eligible.
 
 Scheduled scans use independent durable subscriptions:
@@ -679,6 +698,7 @@ Authentication is optional:
 
 ```dotenv
 AUTH_ENABLED=false
+ORGANIZATION_ENFORCEMENT_ENABLED=true
 JWT_SECRET=
 JWT_ALGORITHM=HS256
 JWT_EXPIRY_HOURS=24
@@ -691,6 +711,11 @@ When enabled:
 - `JWT_SECRET` must contain at least 32 bytes of non-default material;
 - `JWT_ALGORITHM` must be `HS256`;
 - users register or sign in through the UI or auth API;
+- each user receives an owned default organization;
+- owners and admins manage organization memberships and one-time invitations
+  from **Settings → Organizations & access**;
+- roles are explicit (`owner`, `admin`, `operator`, `analyst`, `viewer`) and
+  permissions deny by default;
 - protected portfolio APIs require a bearer token;
 - portfolio/trade/order records are scoped to the authenticated user;
 - signing out or closing the tab clears the frontend session.
@@ -701,9 +726,13 @@ Generate a JWT secret:
 docker run --rm python:3.12-slim python -c "import secrets; print(secrets.token_hex(32))"
 ```
 
-For any remote deployment, terminate TLS at a trusted reverse proxy or load balancer, restrict network access, and enable authentication.
+For any remote deployment, terminate TLS at a trusted reverse proxy or load balancer, restrict network access, and enable authentication. Keep `ORGANIZATION_ENFORCEMENT_ENABLED=true` whenever authentication is enabled. It may only be disabled for an auth-disabled, single-operator compatibility deployment.
 
-The current user model is not yet a complete commercial tenancy system. It does not provide organizations, roles, subscription plans, quotas, or per-tenant notification destinations.
+Existing users receive an owned default organization during migration. The
+organization migration is additive; rollback requires restoring the verified
+pre-migration backup so membership and access-audit history are not silently
+discarded. Organization roles are now available, while subscription plans,
+quotas, and tenant-owned notification destinations remain future work.
 
 ## Internal service authentication
 
@@ -867,7 +896,7 @@ Use these pages for current request and response schemas.
 Major API groups:
 
 - `/api/assets`, `/api/candles`, `/api/candles/{ticker}/lineage`, `/api/data-quality`, `/api/quotes`, `/api/price-alerts`, `/api/earnings`;
-- `/api/analyze`, `/api/regime`, `/api/scan-all`, `/api/scanner`, `/api/opportunities`, `/api/backtest`;
+- `/api/analyze`, `/api/analysis/modules`, `/api/analysis/runs`, `/api/regime`, `/api/scan-all`, `/api/scanner`, `/api/opportunities`, `/api/backtest`;
 - `/api/portfolio`, `/api/trades`, `/api/attribution`, `/api/paper-orders`, `/api/action-items`, `/api/dashboard-preferences`;
 - `/api/auth`, `/api/settings`, `/api/live-trading`, `/api/live-orders`;
 - `/api/notify`.

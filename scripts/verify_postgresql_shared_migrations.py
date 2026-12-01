@@ -234,8 +234,8 @@ def main() -> int:
         ).stdout.strip().splitlines()
         expected = [
             "data=0004_data",
-            "portfolio=0002_portfolio",
-            "research=0004_research",
+            "portfolio=0003_portfolio",
+            "research=0005_research",
         ]
         if revisions != expected:
             raise SharedMigrationVerificationError(
