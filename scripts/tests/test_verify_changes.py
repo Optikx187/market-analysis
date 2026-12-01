@@ -236,6 +236,25 @@ class ClassifierTest(unittest.TestCase):
 
 
 class JobCatalogTest(unittest.TestCase):
+    def test_hosted_notification_image_build_uses_shared_schema_context(
+        self,
+    ) -> None:
+        workflow = (
+            ROOT / ".github" / "workflows" / "verification.yml"
+        ).read_text(encoding="utf-8")
+
+        self.assertIn(
+            "context: ${{ matrix.service == 'notification-gateway' && '.' "
+            "|| format('services/{0}', matrix.service) }}",
+            workflow,
+        )
+        self.assertIn(
+            "file: ${{ matrix.service == 'notification-gateway' && "
+            "'services/notification-gateway/Dockerfile' || "
+            "format('services/{0}/Dockerfile', matrix.service) }}",
+            workflow,
+        )
+
     def test_notification_image_build_uses_shared_schema_context(self) -> None:
         catalog = verify_changes.job_catalog("origin/master")
 
