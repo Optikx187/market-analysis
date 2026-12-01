@@ -138,29 +138,33 @@ class ServiceBoundaryMiddleware:
             ):
                 await self._json(send, 401, "Internal service authentication required")
                 return
+        messages: list[Message] = []
         received_bytes = 0
-        response_started = False
-
-        async def limited_receive():
-            nonlocal received_bytes
+        while True:
             message = await receive()
-            if message["type"] == "http.request":
-                received_bytes += len(message.get("body", b""))
-                if received_bytes > self.max_body_bytes:
-                    raise _RequestBodyTooLarge
-            return message
-
-        async def tracked_send(message):
-            nonlocal response_started
-            if message["type"] == "http.response.start":
-                response_started = True
-            await send(message)
-
-        try:
-            await self.app(scope, limited_receive, tracked_send)
-        except _RequestBodyTooLarge:
-            if not response_started:
+            messages.append(message)
+            if message["type"] == "http.disconnect":
+                break
+            if message["type"] != "http.request":
+                continue
+            received_bytes += len(message.get("body", b""))
+            if received_bytes > self.max_body_bytes:
                 await self._json(send, 413, "Request body exceeds service limit")
+                return
+            if not message.get("more_body", False):
+                break
+
+        message_index = 0
+
+        async def replay_receive() -> Message:
+            nonlocal message_index
+            if message_index < len(messages):
+                message = messages[message_index]
+                message_index += 1
+                return message
+            return {"type": "http.request", "body": b"", "more_body": False}
+
+        await self.app(scope, replay_receive, send)
 
     @staticmethod
     async def _json(send: Send, status: int, detail: str) -> None:
@@ -175,7 +179,3 @@ class ServiceBoundaryMiddleware:
             ],
         })
         await send({"type": "http.response.body", "body": body})
-
-
-class _RequestBodyTooLarge(Exception):
-    pass
