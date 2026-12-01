@@ -303,11 +303,15 @@ class EventQuarantine:
         event: Mapping[str, Any],
     ) -> dict[str, Any]:
         redacted_event, redacted_fields = redact_sensitive_fields(event)
+        event_id = redacted_event.get("event_id")
+        schema_version = redacted_event.get("schema_version")
         record = {
             "quarantined_at": datetime.now(timezone.utc).isoformat(),
             "reason": reason,
-            "event_id": str(event.get("event_id", "")) or None,
-            "schema_version": str(event.get("schema_version", "")) or None,
+            "event_id": event_id if isinstance(event_id, str) else None,
+            "schema_version": (
+                schema_version if isinstance(schema_version, str) else None
+            ),
             "event_sha256": hashlib.sha256(_canonical_json(event)).hexdigest(),
             "redacted_fields": redacted_fields,
             "event": redacted_event,

@@ -67,14 +67,20 @@ def test_unknown_version_is_persisted_to_redacted_quarantine(
 def test_non_string_versions_are_quarantined_without_server_errors(
     tmp_path: Path,
 ) -> None:
-    for index, version in enumerate(({}, [])):
+    for index, version in enumerate(
+        ({"api_token": "never-persist-this-secret"}, [])
+    ):
         event = _fixture("incident.json")
         event["schema_version"] = version
 
+        quarantine_path = tmp_path / str(index) / "quarantine.jsonl"
         result = _consumer(tmp_path / str(index)).consume(event)
+        persisted = quarantine_path.read_text(encoding="utf-8")
 
         assert result.status == "quarantined"
         assert result.quarantine["reason"] == "unsupported_schema_version"
+        assert result.quarantine["schema_version"] is None
+        assert "never-persist-this-secret" not in persisted
 
 
 def test_incompatible_event_is_quarantined_instead_of_guessed(tmp_path: Path) -> None:
