@@ -7,7 +7,7 @@ import json
 import re
 from datetime import datetime
 from typing import Literal
-from uuid import UUID
+from uuid import UUID, uuid5
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -19,6 +19,7 @@ from app.analysis_modules import (
 EVENT_SCHEMA_VERSION = "1.0.0"
 PRODUCER_VERSION = "1.0.0"
 _SAFE_DEDUPLICATION_PART = re.compile(r"[^A-Za-z0-9._/-]+")
+_LEGACY_TENANT_NAMESPACE = UUID("eec65161-5f4c-4e02-bb82-9f5b685a6ad1")
 
 
 class EventProducer(BaseModel):
@@ -181,6 +182,18 @@ def _safe_summary(event: NormalizedAnalysisEvent) -> SafeEventSummary:
     )
 
 
+def _normalized_tenant_id(tenant_id: str) -> str:
+    try:
+        return str(UUID(tenant_id))
+    except ValueError:
+        return str(
+            uuid5(
+                _LEGACY_TENANT_NAMESPACE,
+                f"market-analysis:tenant:{tenant_id}",
+            )
+        )
+
+
 def build_recommendation_event(
     *,
     event_id: str,
@@ -190,6 +203,7 @@ def build_recommendation_event(
     evidence: list[AnalysisEvidence],
     lineage: dict[str, object],
 ) -> RecommendationEventEnvelope:
+    normalized_tenant_id = _normalized_tenant_id(tenant_id)
     payload = RecommendationEventPayload(
         data=RecommendationEventData(
             module_key=event.module_key,
@@ -218,9 +232,9 @@ def build_recommendation_event(
             service="quant-engine",
             version=PRODUCER_VERSION,
         ),
-        tenant_id=tenant_id,
+        tenant_id=normalized_tenant_id,
         audience=EventAudience(
-            tenant_id=tenant_id,
+            tenant_id=normalized_tenant_id,
             user_keys=[user_key],
             route_keys=[f"analysis:{event.module_key}"],
         ),
@@ -229,7 +243,7 @@ def build_recommendation_event(
         expires_at=event.expires_at,
         deduplication_key=_deduplication_key(
             event_type="analysis.recommendation.generated",
-            tenant_id=tenant_id,
+            tenant_id=normalized_tenant_id,
             subject_type="instrument",
             subject_id=event.ticker,
             payload=payload_dict,

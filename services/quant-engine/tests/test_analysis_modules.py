@@ -86,6 +86,21 @@ def quality() -> DataQualityResponse:
     )
 
 
+def test_current_module_definition_stays_compatible_with_existing_databases(
+    tmp_path: Path,
+) -> None:
+    definition = CurrentSignalAnalysisModule.definition
+    legacy_definition = definition.model_copy(
+        update={"normalized_event_type": "analysis.signal.v1"}
+    )
+    store = migrated_store(tmp_path)
+
+    assert definition.module_version == "1.0.0"
+    assert definition.normalized_event_type == "analysis.signal.v1"
+    store.register_definition(legacy_definition)
+    store.sync_registry(default_analysis_registry())
+
+
 def test_registry_accepts_future_module_without_mutating_current_module() -> None:
     class FutureModule:
         definition = AnalysisModuleDefinition(

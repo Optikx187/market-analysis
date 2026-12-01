@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta, timezone
+from uuid import UUID
 
 from app.analysis_events import build_recommendation_event
 from app.analysis_modules import AnalysisEvidence, NormalizedAnalysisEvent
@@ -56,6 +57,24 @@ def test_analysis_producer_builds_versioned_transport_envelope() -> None:
     )
     assert payload["research_only"] is True
     assert payload["deep_links"][0]["url"].startswith("/analysis/runs/")
+
+
+def test_legacy_sqlite_tenant_names_map_to_stable_event_uuids() -> None:
+    arguments = {
+        "event_id": "018f0c8a-7b9d-7cc2-9b34-000000000301",
+        "tenant_id": "legacy-local-lab",
+        "user_key": "default",
+        "event": _analysis_event(),
+        "evidence": [],
+        "lineage": {"source": "deterministic-fixture"},
+    }
+
+    first = build_recommendation_event(**arguments)
+    second = build_recommendation_event(**arguments)
+
+    assert UUID(str(first.tenant_id))
+    assert first.tenant_id == second.tenant_id
+    assert first.audience.tenant_id == first.tenant_id
 
 
 def test_analysis_deduplication_ignores_transport_identity() -> None:
