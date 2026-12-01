@@ -65,6 +65,17 @@ SAFE_ENVIRONMENT = {
     ),
     "DEPLOYMENT_PROFILE": "sandbox",
     "INTERNAL_SERVICE_TOKEN": "verification-internal-token",
+    "EDGE_INTERNAL_TOKEN": "verification-edge-internal-token-0001",
+    "DATA_INGESTION_INTERNAL_TOKEN": (
+        "verification-data-ingestion-token-0001"
+    ),
+    "QUANT_ENGINE_INTERNAL_TOKEN": "verification-quant-engine-token-0001",
+    "PORTFOLIO_ENGINE_INTERNAL_TOKEN": (
+        "verification-portfolio-engine-token-0001"
+    ),
+    "NOTIFICATION_GATEWAY_INTERNAL_TOKEN": (
+        "verification-notification-gateway-token-0001"
+    ),
     "JWT_SECRET": "verification-only-jwt-secret-at-least-32-characters",
     "LIVE_BROKER_BASE_URL": "https://broker.invalid",
     "LIVE_TRADING_ENABLED": "false",
@@ -191,7 +202,6 @@ def job_catalog(base_ref: str) -> dict[str, Job]:
                     PYTHON,
                     "-m",
                     "pytest",
-                    "test_credentials.py",
                     "-q",
                     cwd="services/notification-gateway",
                 ),

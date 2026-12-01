@@ -62,6 +62,26 @@ def test_auth_enabled_startup_fails_closed_with_default_secret(
             pass
 
 
+def test_authenticated_startup_rejects_internal_auth_compatibility(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(settings, "AUTH_ENABLED", True)
+    monkeypatch.setattr(settings, "JWT_SECRET", STRONG_SECRET)
+    monkeypatch.setattr(settings, "JWT_ALGORITHM", "HS256")
+    monkeypatch.setattr(
+        settings,
+        "INTERNAL_SERVICE_AUTH_MODE",
+        "development-disabled",
+    )
+
+    with pytest.raises(
+        RuntimeError,
+        match="require internal service authentication",
+    ):
+        with TestClient(main.app):
+            pass
+
+
 def test_auth_configuration_allows_disabled_auth_and_strong_secret(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

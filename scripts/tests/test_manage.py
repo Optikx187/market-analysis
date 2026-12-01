@@ -58,6 +58,11 @@ if [ "$1" = "run" ] && [ "$2" = "--rm" ] && [ "$3" = "python:3.12-slim" ]; then
   cat <<'EOF'
 CREDENTIAL_ENCRYPTION_KEYS=mock-fernet-secret
 INTERNAL_SERVICE_TOKEN=mock-internal-secret
+EDGE_INTERNAL_TOKEN=mock-edge-secret
+DATA_INGESTION_INTERNAL_TOKEN=mock-data-secret
+QUANT_ENGINE_INTERNAL_TOKEN=mock-quant-secret
+PORTFOLIO_ENGINE_INTERNAL_TOKEN=mock-portfolio-secret
+NOTIFICATION_GATEWAY_INTERNAL_TOKEN=mock-notification-secret
 SETTINGS_OPERATOR_TOKEN=mock-settings-secret
 JWT_SECRET=mock-jwt-secret
 LIVE_OPERATOR_TOKEN=mock-live-secret
@@ -149,6 +154,23 @@ class ManageCommandTest(unittest.TestCase):
         self.assertIn("AUTH_ENABLED=true", env_contents)
         self.assertIn("CREDENTIAL_ENCRYPTION_KEYS=mock-fernet-secret", env_contents)
         self.assertIn("INTERNAL_SERVICE_TOKEN=mock-internal-secret", env_contents)
+        self.assertIn("EDGE_INTERNAL_TOKEN=mock-edge-secret", env_contents)
+        self.assertIn(
+            "DATA_INGESTION_INTERNAL_TOKEN=mock-data-secret",
+            env_contents,
+        )
+        self.assertIn(
+            "QUANT_ENGINE_INTERNAL_TOKEN=mock-quant-secret",
+            env_contents,
+        )
+        self.assertIn(
+            "PORTFOLIO_ENGINE_INTERNAL_TOKEN=mock-portfolio-secret",
+            env_contents,
+        )
+        self.assertIn(
+            "NOTIFICATION_GATEWAY_INTERNAL_TOKEN=mock-notification-secret",
+            env_contents,
+        )
         self.assertNotIn("mock-fernet-secret", result.stdout)
         self.assertNotIn("mock-internal-secret", result.stdout)
         self.assertEqual(stat.S_IMODE((self.temp_dir / ".env").stat().st_mode), 0o600)
@@ -433,6 +455,15 @@ class ManageCommandTest(unittest.TestCase):
 
     def test_upgrade_can_explicitly_override_failed_backup(self) -> None:
         shutil.copy2(self.temp_dir / ".env.example", self.temp_dir / ".env")
+        env_path = self.temp_dir / ".env"
+        env_path.write_text(
+            "\n".join(
+                line
+                for line in env_path.read_text().splitlines()
+                if "INTERNAL_TOKEN=" not in line
+            )
+            + "\n"
+        )
 
         result = self.run_manage(
             "upgrade",
@@ -443,6 +474,12 @@ class ManageCommandTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("explicit operator override", result.stdout)
         self.assertIn("git pull --ff-only", self.log_file.read_text())
+        upgraded_env = env_path.read_text()
+        self.assertIn("EDGE_INTERNAL_TOKEN=mock-edge-secret", upgraded_env)
+        self.assertIn(
+            "NOTIFICATION_GATEWAY_INTERNAL_TOKEN=mock-notification-secret",
+            upgraded_env,
+        )
 
     def test_failed_backup_restarts_previous_services(self) -> None:
         shutil.copy2(self.temp_dir / ".env.example", self.temp_dir / ".env")

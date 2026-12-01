@@ -279,6 +279,50 @@ def test_legacy_base64_rows_are_migrated_and_internal_access_is_token_protected(
     assert legacy_value not in migrated
 
 
+def test_required_mode_scopes_credential_distribution_to_consumers(
+    protected_settings_client: tuple[TestClient, Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, _ = protected_settings_client
+    data_token = "data-ingestion-service-token-value-0001"
+    monkeypatch.setattr(settings, "INTERNAL_SERVICE_AUTH_MODE", "required")
+    monkeypatch.setattr(settings, "DATA_INGESTION_INTERNAL_TOKEN", data_token)
+
+    edge = client.get(
+        "/internal/credentials/alpaca",
+        headers={
+            "X-Service-Identity": "edge",
+            "X-Internal-Service-Token": data_token,
+        },
+    )
+    wrong = client.get(
+        "/internal/credentials/alpaca",
+        headers={
+            "X-Service-Identity": "data-ingestion",
+            "X-Internal-Service-Token": "wrong",
+        },
+    )
+    authorized = client.get(
+        "/internal/credentials/alpaca",
+        headers={
+            "X-Service-Identity": "data-ingestion",
+            "X-Internal-Service-Token": data_token,
+        },
+    )
+    unrelated_provider = client.get(
+        "/internal/credentials/telegram",
+        headers={
+            "X-Service-Identity": "data-ingestion",
+            "X-Internal-Service-Token": data_token,
+        },
+    )
+
+    assert edge.status_code == 403
+    assert wrong.status_code == 401
+    assert authorized.status_code == 200
+    assert unrelated_provider.status_code == 403
+
+
 def test_credential_save_fails_closed_without_external_keys(
     protected_settings_client: tuple[TestClient, Path],
     monkeypatch: pytest.MonkeyPatch,
@@ -294,3 +338,58 @@ def test_credential_save_fails_closed_without_external_keys(
 
     assert response.status_code == 503
     assert REPLACEMENT_SECRET not in response.text
+
+
+def test_scoped_required_mode_does_not_require_legacy_distribution_token(
+    protected_settings_client: tuple[TestClient, Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, _ = protected_settings_client
+    monkeypatch.setattr(settings, "INTERNAL_SERVICE_AUTH_MODE", "required")
+    monkeypatch.setattr(settings, "INTERNAL_SERVICE_TOKEN", "")
+    monkeypatch.setattr(
+        settings,
+        "DATA_INGESTION_INTERNAL_TOKEN",
+        "data-ingestion-service-token-value-0001",
+    )
+    monkeypatch.setattr(
+        settings,
+        "NOTIFICATION_GATEWAY_INTERNAL_TOKEN",
+        "notification-service-token-value-00001",
+    )
+
+    response = client.post(
+        "/api/settings/credentials/save",
+        headers=_operator_headers(),
+        json={
+            "credentials": {"ALPACA_API_KEY": REPLACEMENT_SECRET},
+            "overwrite": True,
+        },
+    )
+
+    assert response.status_code == 200
+
+
+def test_compatibility_mode_requires_legacy_distribution_token(
+    protected_settings_client: tuple[TestClient, Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, _ = protected_settings_client
+    monkeypatch.setattr(
+        settings,
+        "INTERNAL_SERVICE_AUTH_MODE",
+        "development-disabled",
+    )
+    monkeypatch.setattr(settings, "INTERNAL_SERVICE_TOKEN", "")
+
+    response = client.post(
+        "/api/settings/credentials/save",
+        headers=_operator_headers(),
+        json={
+            "credentials": {"ALPACA_API_KEY": REPLACEMENT_SECRET},
+            "overwrite": True,
+        },
+    )
+
+    assert response.status_code == 503
+    assert "compatibility-mode" in response.json()["detail"]

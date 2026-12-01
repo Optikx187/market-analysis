@@ -43,6 +43,11 @@ from app.financial import (
     uuid7,
 )
 from app.migration_state import validate_schema
+from app.service_auth import (
+    ServiceBoundaryMiddleware,
+    service_headers,
+    validate_service_auth_configuration,
+)
 from app.models import (
     Trade, TradeStatus, SignalDirection, Portfolio, EquitySnapshot, AlertLog, CredentialSecret, User,
     TradeExecution, TradeJournal, ExecutionKind, PaperOrder, PaperOrderEvent, PaperOrderFill,
@@ -230,6 +235,10 @@ PROVIDER_KEYS = {
         "SMS_TO_NUMBER",
     ],
 }
+CREDENTIAL_PROVIDERS_BY_SERVICE = {
+    "data-ingestion": {"alpaca", "binance"},
+    "notification-gateway": {"discord", "email", "slack", "sms", "telegram"},
+}
 
 LOSS_TOLERANCE_KEY = "LOSS_TOLERANCE_PCT"
 
@@ -263,9 +272,14 @@ def _credential_cipher() -> CredentialCipher:
 
 
 def _credential_store_ready() -> None:
-    if not settings.INTERNAL_SERVICE_TOKEN.strip():
+    if (
+        settings.INTERNAL_SERVICE_AUTH_MODE.strip().lower()
+        == "development-disabled"
+        and not settings.INTERNAL_SERVICE_TOKEN.strip()
+    ):
         raise CredentialConfigurationError(
-            "INTERNAL_SERVICE_TOKEN is required for encrypted credential distribution"
+            "INTERNAL_SERVICE_TOKEN is required for compatibility-mode "
+            "credential distribution"
         )
     _credential_cipher()
 
@@ -350,6 +364,19 @@ async def get_or_create_portfolio(db: AsyncSession) -> Portfolio:
         return result.scalar_one()
 
 
+def _internal_headers() -> dict[str, str]:
+    if (
+        settings.INTERNAL_SERVICE_AUTH_MODE.strip().lower()
+        == "development-disabled"
+        and not settings.PORTFOLIO_ENGINE_INTERNAL_TOKEN.strip()
+    ):
+        return {}
+    return service_headers(
+        "portfolio-engine",
+        settings.PORTFOLIO_ENGINE_INTERNAL_TOKEN,
+    )
+
+
 def _risk_limits() -> RiskLimits:
     env = _read_env(_find_env_path())
 
@@ -399,7 +426,7 @@ async def _fetch_return_series(tickers: set[str]) -> dict[str, dict[str, float]]
             logger.warning("Correlation data unavailable for %s: %s", ticker, exc)
             return ticker, {}
 
-    async with httpx.AsyncClient() as client:
+    async with httpx.AsyncClient(headers=_internal_headers()) as client:
         results = await asyncio.gather(*(fetch_one(client, ticker) for ticker in sorted(tickers)))
     return dict(results)
 
@@ -588,6 +615,19 @@ async def _initialize_live_control() -> None:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     validate_auth_configuration()
+    validate_service_auth_configuration(
+        mode=settings.INTERNAL_SERVICE_AUTH_MODE,
+        deployment_profile=settings.DEPLOYMENT_PROFILE,
+        allowed_callers=settings.internal_allowed_callers,
+    )
+    if (
+        settings.AUTH_ENABLED
+        and settings.INTERNAL_SERVICE_AUTH_MODE.strip().lower()
+        == "development-disabled"
+    ):
+        raise RuntimeError(
+            "Authenticated deployments require internal service authentication"
+        )
     await validate_schema()
     await _initialize_credential_store()
     await _initialize_live_control()
@@ -598,7 +638,19 @@ app = FastAPI(title="Portfolio Engine Service", version="2.0.0", lifespan=lifesp
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.allowed_origins, allow_credentials=True,
-    allow_methods=["*"], allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=[
+        "Authorization",
+        "Content-Type",
+        "X-Live-Operator-Token",
+        "X-Settings-Operator-Token",
+    ],
+)
+app.add_middleware(
+    ServiceBoundaryMiddleware,
+    mode=settings.INTERNAL_SERVICE_AUTH_MODE,
+    allowed_callers=settings.internal_allowed_callers,
+    max_body_bytes=settings.INTERNAL_MAX_REQUEST_BODY_BYTES,
 )
 
 PUBLIC_API_PATHS = {
@@ -1272,7 +1324,7 @@ async def close_trade(trade_id: str, payload: CloseTradeInput, db: AsyncSession 
 async def _fetch_candles(ticker: str, interval: str) -> list[dict[str, object]]:
     """Fetch candles for excursion math, returning an empty list when unavailable."""
     try:
-        async with httpx.AsyncClient() as client:
+        async with httpx.AsyncClient(headers=_internal_headers()) as client:
             response = await client.get(
                 f"{settings.DATA_INGESTION_URL}/api/candles/{ticker}",
                 params={"interval": interval},
@@ -2803,7 +2855,7 @@ async def process_paper_orders(
 async def _get_json(url: str, params: Optional[dict[str, object]] = None) -> dict[str, object]:
     """Fetch a service payload, returning ``{"error": ...}`` instead of raising."""
     try:
-        async with httpx.AsyncClient() as client:
+        async with httpx.AsyncClient(headers=_internal_headers()) as client:
             response = await client.get(url, params=params, timeout=8)
             response.raise_for_status()
             payload = response.json()
@@ -3583,25 +3635,49 @@ async def save_credentials(
     }
 
 
-def _require_internal_service(request: Request) -> None:
+def _require_internal_service(request: Request) -> Optional[str]:
+    if settings.INTERNAL_SERVICE_AUTH_MODE.strip().lower() == "required":
+        identity = request.headers.get("X-Service-Identity", "")
+        if identity not in {"data-ingestion", "notification-gateway"}:
+            raise HTTPException(
+                403,
+                "Caller is not permitted to access provider credentials",
+            )
+        presented = request.headers.get("X-Internal-Service-Token", "")
+        expected = settings.internal_allowed_callers.get(identity, "")
+        if not presented or not any(
+            hmac.compare_digest(presented, token.strip())
+            for token in expected.split(",")
+            if token.strip()
+        ):
+            raise HTTPException(401, "Missing or invalid internal service token")
+        return identity
     configured_token = settings.INTERNAL_SERVICE_TOKEN.strip()
     presented_token = request.headers.get("X-Internal-Service-Token", "")
     if not configured_token:
         raise HTTPException(403, "Internal service authentication is not configured")
     if not presented_token or not hmac.compare_digest(presented_token, configured_token):
         raise HTTPException(401, "Missing or invalid internal service token")
+    return None
 
 
-@app.get(
-    "/internal/credentials/{provider}",
-    dependencies=[Depends(_require_internal_service)],
-)
+@app.get("/internal/credentials/{provider}")
 async def internal_provider_credentials(
     provider: str,
+    caller: Optional[str] = Depends(_require_internal_service),
     db: AsyncSession = Depends(get_db),
 ):
-    values = await _decrypted_credentials(db, provider.strip().lower())
-    allowed = PROVIDER_KEYS[provider.strip().lower()]
+    normalized_provider = provider.strip().lower()
+    if (
+        caller is not None
+        and normalized_provider not in CREDENTIAL_PROVIDERS_BY_SERVICE[caller]
+    ):
+        raise HTTPException(
+            403,
+            "Caller is not permitted to access this credential provider",
+        )
+    values = await _decrypted_credentials(db, normalized_provider)
+    allowed = PROVIDER_KEYS[normalized_provider]
     return {key: values[key] for key in allowed if key in values}
 
 
@@ -3619,7 +3695,10 @@ async def onboarding_status(db: AsyncSession = Depends(get_db)):
     )
     has_any_asset = False
     try:
-        async with httpx.AsyncClient(timeout=5) as client:
+        async with httpx.AsyncClient(
+            timeout=5,
+            headers=_internal_headers(),
+        ) as client:
             resp = await client.get(f"{settings.DATA_INGESTION_URL}/api/assets")
             if resp.status_code == 200:
                 has_any_asset = len(resp.json()) > 0

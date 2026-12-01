@@ -2,7 +2,7 @@ import logging
 import time
 
 import httpx
-
+from service_auth import service_headers
 
 logger = logging.getLogger(__name__)
 _CACHE_SECONDS = 30.0
@@ -13,21 +13,30 @@ async def get_provider_credentials(
     provider: str,
     *,
     portfolio_engine_url: str,
-    internal_service_token: str,
+    notification_gateway_token: str,
+    legacy_internal_service_token: str = "",
+    service_auth_mode: str = "required",
 ) -> dict[str, str]:
     provider = provider.strip().lower()
     cached = _cache.get(provider)
     now = time.monotonic()
     if cached and cached[0] > now:
         return cached[1].copy()
-    if not internal_service_token.strip():
+    if service_auth_mode.strip().lower() == "development-disabled":
+        token = legacy_internal_service_token.strip()
+    else:
+        token = notification_gateway_token.strip()
+    if not token:
         return {}
 
     try:
         async with httpx.AsyncClient(timeout=5) as client:
             response = await client.get(
                 f"{portfolio_engine_url}/internal/credentials/{provider}",
-                headers={"X-Internal-Service-Token": internal_service_token},
+                headers=service_headers(
+                    "notification-gateway",
+                    token,
+                ),
             )
             response.raise_for_status()
             payload = response.json()

@@ -39,6 +39,56 @@ class DeploymentProfileTest(unittest.TestCase):
         }
         self.assertEqual(set(published), {"frontend"})
         self.assertEqual(published["frontend"][0]["target"], 80)
+        services = model["services"]
+        for name in (
+            "data-ingestion",
+            "quant-engine",
+            "quant-scanner-worker",
+            "portfolio-engine",
+            "notification-gateway",
+        ):
+            self.assertEqual(
+                services[name]["environment"]["INTERNAL_SERVICE_AUTH_MODE"],
+                "required",
+            )
+        expected_tokens = {
+            "data-ingestion": {
+                "EDGE_INTERNAL_TOKEN",
+                "DATA_INGESTION_INTERNAL_TOKEN",
+                "QUANT_ENGINE_INTERNAL_TOKEN",
+                "PORTFOLIO_ENGINE_INTERNAL_TOKEN",
+            },
+            "quant-engine": {
+                "EDGE_INTERNAL_TOKEN",
+                "QUANT_ENGINE_INTERNAL_TOKEN",
+                "PORTFOLIO_ENGINE_INTERNAL_TOKEN",
+            },
+            "quant-scanner-worker": {"QUANT_ENGINE_INTERNAL_TOKEN"},
+            "portfolio-engine": {
+                "EDGE_INTERNAL_TOKEN",
+                "DATA_INGESTION_INTERNAL_TOKEN",
+                "QUANT_ENGINE_INTERNAL_TOKEN",
+                "PORTFOLIO_ENGINE_INTERNAL_TOKEN",
+                "NOTIFICATION_GATEWAY_INTERNAL_TOKEN",
+            },
+            "notification-gateway": {
+                "EDGE_INTERNAL_TOKEN",
+                "QUANT_ENGINE_INTERNAL_TOKEN",
+                "NOTIFICATION_GATEWAY_INTERNAL_TOKEN",
+            },
+        }
+        for name, expected in expected_tokens.items():
+            actual = {
+                key
+                for key in services[name]["environment"]
+                if key.endswith("_INTERNAL_TOKEN")
+                and key != "INTERNAL_SERVICE_TOKEN"
+            }
+            self.assertEqual(actual, expected)
+        self.assertIn(
+            "EDGE_INTERNAL_TOKEN",
+            services["frontend"]["environment"],
+        )
 
     def test_single_node_is_edge_only(self) -> None:
         model = self.render("single-node")

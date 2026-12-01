@@ -1,8 +1,9 @@
 from pathlib import Path
+from urllib.parse import urlparse
 from uuid import UUID
 
 import exchange_calendars
-from pydantic import model_validator
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings
 
 
@@ -14,6 +15,17 @@ class Settings(BaseSettings):
     DATA_INGESTION_URL: str = "http://data-ingestion:8000"
     PORTFOLIO_ENGINE_URL: str = "http://portfolio-engine:8002"
     NOTIFICATION_GATEWAY_URL: str = "http://notification-gateway:8003"
+    INTERNAL_SERVICE_AUTH_MODE: str = "development-disabled"
+    EDGE_INTERNAL_TOKEN: str = ""
+    DATA_INGESTION_INTERNAL_TOKEN: str = ""
+    QUANT_ENGINE_INTERNAL_TOKEN: str = ""
+    PORTFOLIO_ENGINE_INTERNAL_TOKEN: str = ""
+    NOTIFICATION_GATEWAY_INTERNAL_TOKEN: str = ""
+    INTERNAL_MAX_REQUEST_BODY_BYTES: int = Field(
+        default=1_048_576,
+        ge=1_024,
+        le=10_485_760,
+    )
     SCAN_INTERVAL_MINUTES: int = 15
     SCAN_ENABLED: bool = True
     MARKET_HOURS_ONLY: bool = True
@@ -40,11 +52,35 @@ class Settings(BaseSettings):
 
     @property
     def allowed_origins(self) -> list[str]:
-        return [
+        origins = [
             origin.strip().rstrip("/")
             for origin in self.ALLOWED_ORIGINS.split(",")
             if origin.strip()
         ]
+        if not origins:
+            raise ValueError("ALLOWED_ORIGINS must contain at least one origin")
+        for origin in origins:
+            parsed = urlparse(origin)
+            if (
+                origin == "*"
+                or parsed.scheme not in {"http", "https"}
+                or not parsed.hostname
+                or parsed.username is not None
+                or parsed.password is not None
+                or parsed.path
+                or parsed.params
+                or parsed.query
+                or parsed.fragment
+            ):
+                raise ValueError(f"Invalid allowed origin: {origin}")
+        return list(dict.fromkeys(origins))
+
+    @property
+    def internal_allowed_callers(self) -> dict[str, str]:
+        return {
+            "edge": self.EDGE_INTERNAL_TOKEN,
+            "portfolio-engine": self.PORTFOLIO_ENGINE_INTERNAL_TOKEN,
+        }
 
     @property
     def research_database_url(self) -> str:
