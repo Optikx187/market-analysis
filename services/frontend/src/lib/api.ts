@@ -20,6 +20,7 @@ api.interceptors.request.use((config) => {
 
 export interface AuthStatus {
   auth_enabled: boolean;
+  default_organization_id: string;
 }
 
 export interface AuthSession {
@@ -102,21 +103,29 @@ export interface OrganizationInvitation {
 export const fetchOrganizations = async (): Promise<Organization[]> =>
   (await api.get<{ organizations: Organization[] }>("/organizations")).data.organizations;
 
-export const initializeActiveOrganization = async (): Promise<{
+export const initializeActiveOrganization = async (
+  authEnabled = true,
+  defaultOrganizationId = "",
+): Promise<{
   organizations: Organization[];
   activeOrganization: Organization;
 }> => {
   const organizations = await fetchOrganizations();
   const storedId = getStoredActiveOrganization();
   const activeOrganization = (
-    organizations.find((organization) => organization.id === storedId)
+    (!authEnabled
+      ? organizations.find((organization) => organization.id === defaultOrganizationId)
+      : organizations.find((organization) => organization.id === storedId))
     ?? organizations[0]
   );
   if (!activeOrganization) {
     throw new Error("No active organization is available.");
   }
   storeActiveOrganization(activeOrganization.id);
-  return { organizations, activeOrganization };
+  return {
+    organizations: authEnabled ? organizations : [activeOrganization],
+    activeOrganization,
+  };
 };
 
 export const createOrganization = async (name: string): Promise<Organization> =>

@@ -19,7 +19,13 @@ import {
 const ROLES: OrganizationRole[] = ["owner", "admin", "operator", "analyst", "viewer"];
 const INVITABLE_ROLES: OrganizationRole[] = ["admin", "operator", "analyst", "viewer"];
 
-export default function OrganizationPanel() {
+interface OrganizationPanelProps {
+  onOrganizationsChanged?: () => Promise<void> | void;
+}
+
+export default function OrganizationPanel({
+  onOrganizationsChanged,
+}: OrganizationPanelProps) {
   const [organizations, setOrganizations] = useState<Organization[]>([]);
   const [selectedId, setSelectedId] = useState("");
   const [members, setMembers] = useState<OrganizationMember[]>([]);
@@ -274,6 +280,7 @@ export default function OrganizationPanel() {
                   const membership = await acceptOrganizationInvitation(acceptToken.trim());
                   setAcceptToken("");
                   await loadOrganizations(membership.organization_id);
+                  await onOrganizationsChanged?.();
                   setMessage({ type: "success", text: "Invitation accepted." });
                 })}
                 type="button"
@@ -303,6 +310,7 @@ export default function OrganizationPanel() {
                   const organization = await createOrganization(workspaceName.trim());
                   setWorkspaceName("");
                   await loadOrganizations(organization.id);
+                  await onOrganizationsChanged?.();
                   setMessage({ type: "success", text: `${organization.name} created.` });
                 })}
                 type="button"

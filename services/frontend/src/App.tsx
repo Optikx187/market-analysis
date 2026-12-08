@@ -47,6 +47,7 @@ import {
   storeActiveOrganization,
   type ActionItem,
   type AuthResponse,
+  type AuthStatus,
   type Organization,
 } from "@/lib/api";
 import { deepLinkFocus, deepLinkTab, type DeepLinkFocus } from "@/lib/deepLink";
@@ -112,6 +113,7 @@ function App() {
   const [authError, setAuthError] = useState<string | null>(null);
   const [organizations, setOrganizations] = useState<Organization[]>([]);
   const [activeOrganizationId, setActiveOrganizationId] = useState("");
+  const [defaultOrganizationId, setDefaultOrganizationId] = useState("");
 
   const openContext = (item: ActionItem) => {
     const nextTab = deepLinkTab(item.deep_link);
@@ -169,11 +171,28 @@ function App() {
     }
   };
 
-  const prepareApplication = async () => {
-    const workspace = await initializeActiveOrganization();
+  const prepareApplication = async (
+    status: AuthStatus = {
+      auth_enabled: authEnabled,
+      default_organization_id: defaultOrganizationId,
+    },
+  ) => {
+    const workspace = await initializeActiveOrganization(
+      status.auth_enabled,
+      status.default_organization_id,
+    );
     setOrganizations(workspace.organizations);
     setActiveOrganizationId(workspace.activeOrganization.id);
     await loadApplication();
+  };
+
+  const refreshOrganizations = async () => {
+    const workspace = await initializeActiveOrganization(
+      authEnabled,
+      defaultOrganizationId,
+    );
+    setOrganizations(workspace.organizations);
+    setActiveOrganizationId(workspace.activeOrganization.id);
   };
 
   useEffect(() => {
@@ -181,6 +200,7 @@ function App() {
       try {
         const status = await fetchAuthStatus();
         setAuthEnabled(status.auth_enabled);
+        setDefaultOrganizationId(status.default_organization_id);
         if (status.auth_enabled) {
           if (!getStoredAuthToken()) {
             setAuthReady(true);
@@ -197,7 +217,7 @@ function App() {
         }
         setAuthenticated(true);
         setAuthReady(true);
-        await prepareApplication();
+        await prepareApplication(status);
       } catch {
         setAuthError("Unable to determine the authentication mode. Check portfolio-engine connectivity.");
         setAuthReady(true);
@@ -438,7 +458,12 @@ function App() {
             {tab === "scanner" && <ScannerPanel focus={focus ?? undefined} />}
             {tab === "price-alerts" && <PriceAlertsPanel />}
             {tab === "chart" && <HistoricalChart ticker={selectedChartTicker} />}
-            {tab === "settings" && <SettingsPanel focus={focus ?? undefined} />}
+            {tab === "settings" && (
+              <SettingsPanel
+                focus={focus ?? undefined}
+                onOrganizationsChanged={refreshOrganizations}
+              />
+            )}
             {tab === "help" && <HelpPanel />}
           </div>
         </section>

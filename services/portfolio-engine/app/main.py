@@ -4092,7 +4092,10 @@ async def login(req: LoginRequest, db: AsyncSession = Depends(get_db)):
 @app.get("/api/auth/status")
 async def auth_status():
     """Return whether multi-user auth is enabled."""
-    return {"auth_enabled": settings.AUTH_ENABLED}
+    return {
+        "auth_enabled": settings.AUTH_ENABLED,
+        "default_organization_id": settings.PORTFOLIO_TENANT_ID,
+    }
 
 
 @app.get("/api/auth/session")
