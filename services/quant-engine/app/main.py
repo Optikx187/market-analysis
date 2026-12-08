@@ -508,6 +508,49 @@ def _public_scan_result(
     }
 
 
+def _scanner_store_for_audience(
+    audience: AnalysisAudience,
+) -> ScannerStore:
+    if audience == _configured_analysis_audience():
+        return _get_scanner_store()
+    store = ScannerStore(
+        settings.research_database_url,
+        tenant_id=audience.tenant_id,
+        user_key=audience.user_key,
+    )
+    store.ensure_config(
+        enabled=settings.SCAN_ENABLED,
+        interval_minutes=settings.SCAN_INTERVAL_MINUTES,
+        market_hours_only=settings.MARKET_HOURS_ONLY,
+    )
+    return store
+
+
+def _public_scanner_status(
+    status: dict[str, object],
+    audience: AnalysisAudience,
+) -> dict[str, object]:
+    public = dict(status)
+    public["last_scan_result"] = _public_scan_result(
+        status.get("last_scan_result"),
+        audience,
+    )
+    schedules = status.get("schedules")
+    if isinstance(schedules, dict):
+        public["schedules"] = {
+            name: {
+                **schedule,
+                "last_scan_result": _public_scan_result(
+                    schedule.get("last_scan_result"),
+                    audience,
+                ),
+            }
+            for name, schedule in schedules.items()
+            if isinstance(schedule, dict)
+        }
+    return public
+
+
 async def fetch_candles_from_service_a(ticker: str, interval: str = "1d") -> pd.DataFrame:
     url = f"{settings.DATA_INGESTION_URL}/api/candles/{ticker}"
     async with httpx.AsyncClient(headers=_data_ingestion_headers()) as client:
@@ -1559,22 +1602,35 @@ def _merge_schedule_results(
     return merged
 
 
-def _scanner_status_payload() -> dict[str, object]:
-    legacy = _get_scanner_store().status()
+def _scanner_status_payload(
+    audience: AnalysisAudience | None = None,
+) -> dict[str, object]:
+    legacy = (
+        _scanner_store_for_audience(audience)
+        if audience is not None
+        else _get_scanner_store()
+    ).status()
     stores = _get_schedule_stores()
     schedule_statuses = {
         name: store.status() for name, store in stores.items()
     }
-    schedule_results = [
-        status["last_scan_result"]
-        for status in schedule_statuses.values()
-        if isinstance(status.get("last_scan_result"), dict)
-    ]
+    include_schedule_results = (
+        audience is None or audience == _configured_analysis_audience()
+    )
+    schedule_results = (
+        [
+            status["last_scan_result"]
+            for status in schedule_statuses.values()
+            if isinstance(status.get("last_scan_result"), dict)
+        ]
+        if include_schedule_results
+        else []
+    )
     latest_schedule_at = max(
         (
             str(status.get("last_scan_at"))
             for status in schedule_statuses.values()
-            if status.get("last_scan_at")
+            if include_schedule_results and status.get("last_scan_at")
         ),
         default="",
     )
@@ -1591,7 +1647,15 @@ def _scanner_status_payload() -> dict[str, object]:
         if status.get("next_scan_at")
     ]
     run_counts: dict[str, int] = {}
-    for status in [legacy, *schedule_statuses.values()]:
+    counted_statuses = [
+        legacy,
+        *(
+            schedule_statuses.values()
+            if include_schedule_results
+            else ()
+        ),
+    ]
+    for status in counted_statuses:
         for run_status, count in status.get("runs_by_status", {}).items():
             run_counts[str(run_status)] = (
                 run_counts.get(str(run_status), 0) + int(count)
@@ -1612,11 +1676,11 @@ def _scanner_status_payload() -> dict[str, object]:
         "last_scan_result": latest_result,
         "total_scans": sum(
             int(status.get("total_scans", 0))
-            for status in [legacy, *schedule_statuses.values()]
+            for status in counted_statuses
         ),
         "total_signals_found": sum(
             int(status.get("total_signals_found", 0))
-            for status in [legacy, *schedule_statuses.values()]
+            for status in counted_statuses
         ),
         "runs_by_status": run_counts,
         "schedules": {
@@ -1813,7 +1877,7 @@ async def scan_all(
 ):
     """Run one durable, lease-owned manual scan."""
     audience = await _resolve_analysis_audience()
-    store = _get_scanner_store()
+    store = _scanner_store_for_audience(audience)
     supplied_key = idempotency_key or f"manual:{uuid.uuid4()}"
     key = f"{audience.tenant_id}:{audience.user_key}:{supplied_key}"
     durable_run = store.enqueue_manual(key)
@@ -1877,12 +1941,11 @@ async def scan_all(
 async def scanner_status():
     """Return current scanner configuration and state."""
     audience = await _resolve_analysis_audience()
-    status = _scanner_status_payload()
-    result = _public_scan_result(
-        status.get("last_scan_result"),
+    status = _public_scanner_status(
+        _scanner_status_payload(audience),
         audience,
     )
-    status["last_scan_result"] = result
+    result = status.get("last_scan_result")
     signals = result.get("signals") if isinstance(result, dict) else None
     if isinstance(signals, list):
         now = datetime.now(timezone.utc)
@@ -1977,6 +2040,7 @@ async def update_opportunity_action(
 @app.post("/api/scanner/config")
 async def update_scanner_config(config: ScanConfigUpdate):
     """Update scanner configuration at runtime."""
+    audience = await _resolve_analysis_audience()
     stores = _get_schedule_stores()
     targets = (
         stores.values()
@@ -1996,7 +2060,10 @@ async def update_scanner_config(config: ScanConfigUpdate):
             )
     except ValueError as error:
         raise HTTPException(400, str(error)) from error
-    durable = _scanner_status_payload()
+    durable = _public_scanner_status(
+        _scanner_status_payload(audience),
+        audience,
+    )
     _scan_state.update(durable)
     return {
         "message": "Scanner config updated",

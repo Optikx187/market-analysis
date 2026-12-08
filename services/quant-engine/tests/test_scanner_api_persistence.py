@@ -103,6 +103,61 @@ def test_manual_scan_idempotency_and_latest_result_survive_restart(
     ] == "approved"
 
 
+def test_scanner_status_returns_each_audiences_latest_result(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    configured = migrated_store(tmp_path)
+    monkeypatch.setattr(main, "_scanner_store", configured)
+    monkeypatch.setattr(
+        settings,
+        "RESEARCH_DATABASE_URL",
+        configured.database_url,
+    )
+    monkeypatch.setattr(
+        main,
+        "_schedule_stores",
+        schedule_stores(configured),
+    )
+    alice = main.AnalysisAudience(
+        tenant_id="00000000-0000-7000-8000-00000000000a",
+        user_key="alice",
+    )
+    bob = main.AnalysisAudience(
+        tenant_id="00000000-0000-7000-8000-00000000000b",
+        user_key="bob",
+    )
+    start = datetime(2030, 1, 1)
+    for offset, audience in enumerate((alice, bob)):
+        store = main._scanner_store_for_audience(audience)
+        queued = store.enqueue_manual(f"manual-{audience.user_key}", now=start)
+        claimed = store.claim_run(
+            str(queued["run_id"]),
+            f"worker-{audience.user_key}",
+            now=start,
+        )
+        assert claimed is not None
+        store.complete(
+            str(claimed["run_id"]),
+            f"worker-{audience.user_key}",
+            {
+                "signals": [{"ticker": audience.user_key.upper()}],
+                "_audience": audience.as_dict(),
+            },
+            now=start + timedelta(minutes=offset),
+        )
+
+    status = main._public_scanner_status(
+        main._scanner_status_payload(alice),
+        alice,
+    )
+
+    assert status["last_scan_result"] == {
+        "signals": [{"ticker": "ALICE"}],
+    }
+    assert "_audience" not in str(status)
+
+
 def test_api_has_no_process_local_scheduler_task() -> None:
     assert not hasattr(main, "_scanner_task")
 
