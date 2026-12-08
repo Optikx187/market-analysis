@@ -6,6 +6,7 @@ import {
   createOrganization,
   fetchOrganizationMembers,
   fetchOrganizations,
+  getStoredActiveOrganization,
   inviteOrganizationMember,
   removeOrganizationMembership,
   updateOrganizationMembership,
@@ -42,7 +43,12 @@ export default function OrganizationPanel() {
     const rows = await fetchOrganizations();
     setOrganizations(rows);
     setSelectedId((current) => {
-      const candidate = preferredId ?? current;
+      const candidate = (
+        preferredId
+        || current
+        || getStoredActiveOrganization()
+        || ""
+      );
       return rows.some((row) => row.id === candidate) ? candidate : rows[0]?.id ?? "";
     });
   }, []);
@@ -95,7 +101,7 @@ export default function OrganizationPanel() {
         </div>
         {organizations.length > 0 && (
           <label className="text-xs text-[var(--muted-foreground)]">
-            Active workspace
+            Manage workspace
             <select
               className="ml-2 rounded border bg-[var(--input)] px-2 py-1 text-sm text-[var(--foreground)]"
               value={selectedId}

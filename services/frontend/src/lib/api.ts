@@ -3,6 +3,7 @@ import axios from "axios";
 const api = axios.create({ baseURL: "/api" });
 const AUTH_TOKEN_KEY = "market_analysis_auth_token";
 const AUTH_USERNAME_KEY = "market_analysis_auth_username";
+const ACTIVE_ORGANIZATION_KEY = "market_analysis_active_organization";
 export type EntityId = number | string;
 
 const browserStorage = (): Storage | null => (
@@ -11,7 +12,9 @@ const browserStorage = (): Storage | null => (
 
 api.interceptors.request.use((config) => {
   const token = browserStorage()?.getItem(AUTH_TOKEN_KEY);
+  const organizationId = browserStorage()?.getItem(ACTIVE_ORGANIZATION_KEY);
   if (token) config.headers.Authorization = `Bearer ${token}`;
+  if (organizationId) config.headers["X-Organization-Id"] = organizationId;
   return config;
 });
 
@@ -32,6 +35,16 @@ export interface AuthResponse {
 
 export const getStoredAuthToken = (): string | null => browserStorage()?.getItem(AUTH_TOKEN_KEY) ?? null;
 export const getStoredAuthUsername = (): string | null => browserStorage()?.getItem(AUTH_USERNAME_KEY) ?? null;
+export const getStoredActiveOrganization = (): string | null =>
+  browserStorage()?.getItem(ACTIVE_ORGANIZATION_KEY) ?? null;
+
+export const storeActiveOrganization = (organizationId: string): void => {
+  if (organizationId) {
+    browserStorage()?.setItem(ACTIVE_ORGANIZATION_KEY, organizationId);
+  } else {
+    browserStorage()?.removeItem(ACTIVE_ORGANIZATION_KEY);
+  }
+};
 
 export const storeAuthSession = (response: AuthResponse): void => {
   browserStorage()?.setItem(AUTH_TOKEN_KEY, response.token);
@@ -41,6 +54,7 @@ export const storeAuthSession = (response: AuthResponse): void => {
 export const clearAuthSession = (): void => {
   browserStorage()?.removeItem(AUTH_TOKEN_KEY);
   browserStorage()?.removeItem(AUTH_USERNAME_KEY);
+  browserStorage()?.removeItem(ACTIVE_ORGANIZATION_KEY);
 };
 
 export const fetchAuthStatus = async (): Promise<AuthStatus> =>
@@ -87,6 +101,23 @@ export interface OrganizationInvitation {
 
 export const fetchOrganizations = async (): Promise<Organization[]> =>
   (await api.get<{ organizations: Organization[] }>("/organizations")).data.organizations;
+
+export const initializeActiveOrganization = async (): Promise<{
+  organizations: Organization[];
+  activeOrganization: Organization;
+}> => {
+  const organizations = await fetchOrganizations();
+  const storedId = getStoredActiveOrganization();
+  const activeOrganization = (
+    organizations.find((organization) => organization.id === storedId)
+    ?? organizations[0]
+  );
+  if (!activeOrganization) {
+    throw new Error("No active organization is available.");
+  }
+  storeActiveOrganization(activeOrganization.id);
+  return { organizations, activeOrganization };
+};
 
 export const createOrganization = async (name: string): Promise<Organization> =>
   (await api.post<Organization>("/organizations", { name })).data;
