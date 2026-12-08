@@ -12,6 +12,7 @@ import tempfile
 import uuid
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
+from dataclasses import replace
 from decimal import Decimal
 from pathlib import Path
 from typing import Optional
@@ -3029,11 +3030,29 @@ async def _refresh_action_items(db: AsyncSession, user_key: str) -> dict[str, in
     """Upsert every active source into the durable inbox without creating duplicates."""
     now = _utc_now()
     candidates, evaluated_source_types = await _collect_action_candidates(db)
+    organization_id = _request_organization.get().strip()
     workspace_scoped_types = (
         {"opportunity", "data_quality", "earnings"}
-        if _request_organization.get().strip()
+        if organization_id
         else set()
     )
+    workspace_prefix = (
+        f"organization:{organization_id}:"
+        if organization_id
+        else ""
+    )
+    if workspace_prefix:
+        candidates = [
+            (
+                replace(
+                    candidate,
+                    source_key=f"{workspace_prefix}{candidate.source_key}",
+                )
+                if candidate.source_type in workspace_scoped_types
+                else candidate
+            )
+            for candidate in candidates
+        ]
     existing_result = await db.execute(select(ActionItem).where(ActionItem.user_key == user_key))
     existing = {item.source_key: item for item in existing_result.scalars().all()}
     created = 0
@@ -3093,11 +3112,20 @@ async def _refresh_action_items(db: AsyncSession, user_key: str) -> dict[str, in
     active_keys = {candidate.source_key for candidate in candidates}
     cleared = 0
     for source_key, item in existing.items():
+        belongs_to_other_workspace = (
+            item.source_type in workspace_scoped_types
+            and workspace_prefix
+            and not source_key.startswith(workspace_prefix)
+            and (
+                settings.AUTH_ENABLED
+                or source_key.startswith("organization:")
+            )
+        )
         if (
             source_key in active_keys
             or not item.source_active
             or item.source_type not in evaluated_source_types
-            or item.source_type in workspace_scoped_types
+            or belongs_to_other_workspace
         ):
             continue
         item.source_active = False

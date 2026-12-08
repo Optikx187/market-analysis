@@ -380,7 +380,7 @@ def test_workspace_refresh_does_not_clear_another_workspace_snooze(
         headers={"X-Organization-Id": organization_a},
     )
     item_id = _by_key(client.get("/api/action-items").json())[
-        "earnings:AAPL"
+        f"organization:{organization_a}:earnings:AAPL"
     ]["id"]
     client.post(
         f"/api/action-items/{item_id}/snooze",
@@ -400,6 +400,31 @@ def test_workspace_refresh_does_not_clear_another_workspace_snooze(
     assert client.get(
         f"/api/action-items/{item_id}",
     ).json()["status"] == "snoozed"
+
+
+def test_workspace_refresh_clears_its_own_stale_items(
+    env,
+    monkeypatch,
+):
+    client = env.client()
+    organization_id = "00000000-0000-7000-8000-00000000000a"
+    headers = {"X-Organization-Id": organization_id}
+    client.post("/api/action-items/refresh", headers=headers)
+    item_id = _by_key(client.get("/api/action-items").json())[
+        f"organization:{organization_id}:earnings:AAPL"
+    ]["id"]
+
+    async def no_earnings() -> dict[str, object]:
+        return {"upcoming": []}
+
+    monkeypatch.setattr(main, "_fetch_upcoming_earnings", no_earnings)
+    refreshed = client.post("/api/action-items/refresh", headers=headers)
+
+    assert refreshed.status_code == 200
+    assert refreshed.json()["refreshed"]["cleared"] >= 1
+    assert client.get(
+        f"/api/action-items/{item_id}",
+    ).json()["status"] == "resolved"
 
 
 def test_mandatory_items_ignore_ordinary_filters(client):
