@@ -237,6 +237,18 @@ def import_scanner_state(
             else _json_object(row["result_json"], "result_json")
         )
         if result is not None:
+            source_audience = result.get("_audience")
+            expected_source_audience = {
+                "tenant_id": str(row["tenant_id"]),
+                "user_key": str(row.get("user_key") or "default"),
+            }
+            if (
+                source_audience is not None
+                and source_audience != expected_source_audience
+            ):
+                raise ValueError(
+                    "scanner result audience does not match its source row"
+                )
             result["_audience"] = {
                 "tenant_id": target.tenant_id,
                 "user_key": user_key,

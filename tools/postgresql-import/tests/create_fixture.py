@@ -203,6 +203,10 @@ def seed_research(root: Path) -> None:
                     "scanned": 1,
                     "signals_found": 1,
                     "signals": [{"ticker": "AAPL"}],
+                    "_audience": {
+                        "tenant_id": TENANT_ID,
+                        "user_key": "1",
+                    },
                 }
             ),
             "error": None,
