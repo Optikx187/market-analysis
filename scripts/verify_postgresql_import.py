@@ -583,10 +583,15 @@ def main() -> int:
                 postgres,
                 "import_test",
                 "SELECT status || '|' || attempt_count || '|' || "
-                "(result_json->>'signals_found') "
-                "FROM research.scanner_runs",
+                "(result_json->>'signals_found') || '|' || "
+                "(r.user_key <> '1') || '|' || "
+                "((result_json #>> '{_audience,user_key}') = "
+                "r.user_key) || '|' || "
+                "((result_json #>> '{_audience,tenant_id}') = "
+                "r.tenant_id::text) "
+                "FROM research.scanner_runs r",
             ),
-            "completed|1|1",
+            "completed|1|1|true|true|true",
             "scanner run reconciliation",
         )
         assert_equal(

@@ -173,7 +173,7 @@ def seed_research(root: Path) -> None:
         "scanner_configs",
         {
             "tenant_id": TENANT_ID,
-            "user_key": "alice",
+            "user_key": "1",
             "scanner_key": "market-opportunity-scan",
             "enabled": 1,
             "interval_minutes": 30,
@@ -188,7 +188,7 @@ def seed_research(root: Path) -> None:
         {
             "run_id": scanner_run_id,
             "tenant_id": TENANT_ID,
-            "user_key": "alice",
+            "user_key": "1",
             "scanner_key": "market-opportunity-scan",
             "idempotency_key": "scheduled:fixture",
             "trigger_type": "scheduled",
@@ -217,7 +217,7 @@ def seed_research(root: Path) -> None:
         "scanner_opportunity_actions",
         {
             "tenant_id": TENANT_ID,
-            "user_key": "alice",
+            "user_key": "1",
             "opportunity_id": "AAPL:BUY",
             "action": "approve",
             "state_json": json.dumps(
@@ -234,7 +234,7 @@ def seed_research(root: Path) -> None:
         "scanner_notification_receipts",
         {
             "tenant_id": TENANT_ID,
-            "user_key": "alice",
+            "user_key": "1",
             "idempotency_key": "signal:AAPL:BUY:fixture",
             "run_id": scanner_run_id,
             "opportunity_id": "AAPL:BUY",

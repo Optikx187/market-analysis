@@ -15,6 +15,7 @@ from importer.common import (
     source_key,
     utc_datetime,
 )
+from importer.portfolio import remap_user_key
 from importer.report import ImportReport
 from importer.target import Target
 
@@ -35,9 +36,16 @@ def _time(value: object | None, *, nullable: bool = False) -> datetime | None:
     return utc_datetime(value)[0]
 
 
-def _user(row: dict[str, object], mapping: dict[str, str]) -> str:
-    source = str(row.get("user_key") or "default")
-    return mapping.get(source, source)
+def _user(
+    target: Target,
+    row: dict[str, object],
+    mapping: dict[str, str],
+) -> str:
+    return remap_user_key(
+        target,
+        row.get("user_key"),
+        mapping,
+    )
 
 
 def _uuid(value: object) -> str:
@@ -201,7 +209,7 @@ def import_scanner_state(
         ),
         transform=lambda row: {
             "tenant_id": target.tenant_id,
-            "user_key": _user(row, user_map),
+            "user_key": _user(target, row, user_map),
             "scanner_key": str(row["scanner_key"]),
             "enabled": bool(row["enabled"]),
             "interval_minutes": int(row["interval_minutes"]),
@@ -213,6 +221,7 @@ def import_scanner_state(
 
     def run(row: dict[str, object]) -> dict[str, object]:
         run_id = _uuid(row["run_id"])
+        user_key = _user(target, row, user_map)
         target.mapping(
             source_store="research",
             source_table="scanner_runs",
@@ -222,10 +231,20 @@ def import_scanner_state(
             target_table="scanner_runs",
             preserve_uuid=run_id,
         )
+        result = (
+            None
+            if row.get("result_json") in {None, ""}
+            else _json_object(row["result_json"], "result_json")
+        )
+        if result is not None:
+            result["_audience"] = {
+                "tenant_id": target.tenant_id,
+                "user_key": user_key,
+            }
         return {
             "run_id": run_id,
             "tenant_id": target.tenant_id,
-            "user_key": _user(row, user_map),
+            "user_key": user_key,
             "scanner_key": str(row["scanner_key"]),
             "idempotency_key": str(row["idempotency_key"]),
             "trigger_type": str(row["trigger_type"]),
@@ -237,11 +256,7 @@ def import_scanner_state(
                 row.get("lease_expires_at"), nullable=True
             ),
             "attempt_count": int(row.get("attempt_count") or 0),
-            "result_json": (
-                None
-                if row.get("result_json") in {None, ""}
-                else _json_object(row["result_json"], "result_json")
-            ),
+            "result_json": result,
             "error": row.get("error"),
             "created_at": _time(row["created_at"]),
             "started_at": _time(row.get("started_at"), nullable=True),
@@ -274,7 +289,7 @@ def import_scanner_state(
         compare_columns=("action", "state_json"),
         transform=lambda row: {
             "tenant_id": target.tenant_id,
-            "user_key": _user(row, user_map),
+            "user_key": _user(target, row, user_map),
             "opportunity_id": str(row["opportunity_id"]),
             "action": str(row["action"]),
             "state_json": _json_object(row["state_json"], "state_json"),
@@ -290,7 +305,7 @@ def import_scanner_state(
         compare_columns=("run_id", "opportunity_id", "status"),
         transform=lambda row: {
             "tenant_id": target.tenant_id,
-            "user_key": _user(row, user_map),
+            "user_key": _user(target, row, user_map),
             "idempotency_key": str(row["idempotency_key"]),
             "run_id": _uuid(row["run_id"]),
             "opportunity_id": str(row["opportunity_id"]),
