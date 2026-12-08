@@ -786,7 +786,9 @@ async def _send_notification(signal_data: dict) -> bool:
 async def _process_signal_via_portfolio(signal_data: dict) -> Optional[dict]:
     url = f"{settings.PORTFOLIO_ENGINE_URL}/api/process-signal"
     try:
-        async with httpx.AsyncClient(headers=_internal_headers()) as client:
+        async with httpx.AsyncClient(
+            headers=_data_ingestion_headers()
+        ) as client:
             resp = await client.post(url, json=signal_data, timeout=15)
             resp.raise_for_status()
         return resp.json()
