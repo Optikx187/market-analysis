@@ -15,6 +15,7 @@ class Settings(BaseSettings):
     DATA_INGESTION_URL: str = "http://data-ingestion:8000"
     PORTFOLIO_ENGINE_URL: str = "http://portfolio-engine:8002"
     NOTIFICATION_GATEWAY_URL: str = "http://notification-gateway:8003"
+    AUTH_ENABLED: bool = False
     INTERNAL_SERVICE_AUTH_MODE: str = "development-disabled"
     EDGE_INTERNAL_TOKEN: str = ""
     DATA_INGESTION_INTERNAL_TOKEN: str = ""

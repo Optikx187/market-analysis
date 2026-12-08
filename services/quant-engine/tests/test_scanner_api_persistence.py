@@ -131,7 +131,12 @@ def test_manual_scan_retries_same_failed_run(
     with pytest.raises(RuntimeError, match="temporary"):
         asyncio.run(main.scan_all("retry-manual-api"))
     completed = asyncio.run(main.scan_all("retry-manual-api"))
-    durable = store.get_run_by_idempotency("retry-manual-api")
+    durable = store.get_run_by_idempotency(
+        (
+            f"{settings.RESEARCH_TENANT_ID}:"
+            f"{settings.RESEARCH_USER_KEY}:retry-manual-api"
+        )
+    )
 
     assert completed["signals_found"] == 0
     assert durable["status"] == "completed"
@@ -208,6 +213,9 @@ def test_status_combines_latest_equity_and_crypto_results(
                 "timestamp": (
                     start + timedelta(minutes=offset)
                 ).isoformat(),
+                "_audience": (
+                    main._configured_analysis_audience().as_dict()
+                ),
             },
             now=start + timedelta(minutes=offset),
         )

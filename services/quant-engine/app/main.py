@@ -9,6 +9,7 @@ import time
 import uuid
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Awaitable, Callable, Literal, Optional, TypeVar
 
@@ -221,6 +222,18 @@ _request_organization: ContextVar[str] = ContextVar(
 )
 
 
+@dataclass(frozen=True)
+class AnalysisAudience:
+    tenant_id: str
+    user_key: str
+
+    def as_dict(self) -> dict[str, str]:
+        return {
+            "tenant_id": self.tenant_id,
+            "user_key": self.user_key,
+        }
+
+
 @app.middleware("http")
 async def capture_tenant_request_context(request: Request, call_next):
     authorization_token = _request_authorization.set(
@@ -406,6 +419,93 @@ def _data_ingestion_headers() -> dict[str, str]:
     if organization:
         headers["X-Organization-Id"] = organization
     return headers
+
+
+def _configured_analysis_audience() -> AnalysisAudience:
+    return AnalysisAudience(
+        tenant_id=str(uuid.UUID(settings.RESEARCH_TENANT_ID)),
+        user_key=settings.RESEARCH_USER_KEY.strip(),
+    )
+
+
+async def _resolve_analysis_audience() -> AnalysisAudience:
+    configured = _configured_analysis_audience()
+    authorization = _request_authorization.get().strip()
+    organization = _request_organization.get().strip()
+    if not settings.AUTH_ENABLED:
+        if organization and organization != configured.tenant_id:
+            raise HTTPException(
+                403,
+                "Single-operator mode is restricted to its configured organization",
+            )
+        return configured
+    if not authorization.startswith("Bearer "):
+        raise HTTPException(401, "Missing or invalid Authorization header")
+    if not organization:
+        raise HTTPException(400, "X-Organization-Id is required")
+
+    try:
+        async with httpx.AsyncClient(timeout=5) as client:
+            response = await client.post(
+                (
+                    f"{settings.PORTFOLIO_ENGINE_URL.rstrip('/')}"
+                    "/internal/organizations/authorize"
+                ),
+                headers={
+                    **service_headers(
+                        "quant-engine",
+                        settings.QUANT_ENGINE_INTERNAL_TOKEN,
+                    ),
+                    "Authorization": authorization,
+                },
+                json={
+                    "organization_id": organization,
+                    "permission": "watchlist.read",
+                },
+            )
+    except (httpx.HTTPError, RuntimeError) as exc:
+        raise HTTPException(
+            503,
+            "Organization authorization is unavailable",
+        ) from exc
+    if response.status_code in {400, 401, 403, 404}:
+        raise HTTPException(response.status_code, "Organization access denied")
+    try:
+        response.raise_for_status()
+        payload = response.json()
+    except (httpx.HTTPError, ValueError) as exc:
+        raise HTTPException(
+            503,
+            "Organization authorization is unavailable",
+        ) from exc
+    if (
+        payload.get("organization_id") != organization
+        or not isinstance(payload.get("user_key"), str)
+        or not payload["user_key"]
+    ):
+        raise HTTPException(
+            503,
+            "Organization authorization returned an invalid context",
+        )
+    return AnalysisAudience(
+        tenant_id=organization,
+        user_key=payload["user_key"],
+    )
+
+
+def _public_scan_result(
+    result: dict[str, object] | None,
+    audience: AnalysisAudience,
+) -> dict[str, object] | None:
+    if not isinstance(result, dict):
+        return None
+    if result.get("_audience") != audience.as_dict():
+        return None
+    return {
+        key: value
+        for key, value in result.items()
+        if key != "_audience"
+    }
 
 
 async def fetch_candles_from_service_a(ticker: str, interval: str = "1d") -> pd.DataFrame:
@@ -749,10 +849,12 @@ async def _run_scan(
     scanner_store: ScannerStore | None = None,
     asset_types: frozenset[str] | None = None,
     schedule_name: str = "manual",
+    audience: AnalysisAudience | None = None,
 ) -> dict:
     """Scan all active assets for signals and send notifications."""
     scan_started = time.perf_counter()
     now = datetime.now(timezone.utc)
+    scan_audience = audience or _configured_analysis_audience()
     correlation_id = run_id or f"scan:{uuid.uuid4()}"
     service_metrics: dict[str, dict[str, float]] = {}
     _scan_state["last_scan_at"] = now.isoformat()
@@ -1051,6 +1153,7 @@ async def _run_scan(
         "provider_metrics": _serialize_service_metrics(
             service_metrics
         ),
+        "_audience": scan_audience.as_dict(),
     }
     _scan_state["last_scan_result"] = result_summary
     _scan_state["total_scans"] += 1
@@ -1108,6 +1211,7 @@ async def _run_leased_scan(
     *,
     asset_types: frozenset[str] | None = None,
     schedule_name: str = "manual",
+    audience: AnalysisAudience | None = None,
 ) -> dict[str, object]:
     scan = asyncio.create_task(
         _run_scan(
@@ -1115,6 +1219,7 @@ async def _run_leased_scan(
             scanner_store=store,
             asset_types=asset_types,
             schedule_name=schedule_name,
+            audience=audience,
         )
     )
     heartbeat = asyncio.create_task(
@@ -1140,6 +1245,10 @@ async def _run_leased_scan(
     except asyncio.CancelledError:
         pass
     result = await scan
+    result.setdefault(
+        "_audience",
+        (audience or _configured_analysis_audience()).as_dict(),
+    )
     store.complete(run_id, owner, result)
     return result
 
@@ -1419,7 +1528,12 @@ def _merge_schedule_results(
         for result in results
         if result.get("timestamp")
     ]
-    return {
+    audiences = [
+        result.get("_audience")
+        for result in results
+        if isinstance(result.get("_audience"), dict)
+    ]
+    merged = {
         "scanned": sum(int(result.get("scanned", 0)) for result in results),
         "signals_found": sum(
             int(result.get("signals_found", 0)) for result in results
@@ -1437,6 +1551,12 @@ def _merge_schedule_results(
         "schedule": "asset-schedules",
         "asset_types": ["crypto", "stock"],
     }
+    if (
+        len(audiences) == len(results)
+        and all(audience == audiences[0] for audience in audiences)
+    ):
+        merged["_audience"] = audiences[0]
+    return merged
 
 
 def _scanner_status_payload() -> dict[str, object]:
@@ -1692,11 +1812,16 @@ async def scan_all(
     ),
 ):
     """Run one durable, lease-owned manual scan."""
+    audience = await _resolve_analysis_audience()
     store = _get_scanner_store()
-    key = idempotency_key or f"manual:{uuid.uuid4()}"
+    supplied_key = idempotency_key or f"manual:{uuid.uuid4()}"
+    key = f"{audience.tenant_id}:{audience.user_key}:{supplied_key}"
     durable_run = store.enqueue_manual(key)
     if durable_run["status"] == "completed":
-        return durable_run["result"]
+        result = _public_scan_result(durable_run["result"], audience)
+        if result is None:
+            raise HTTPException(403, "Scanner result audience mismatch")
+        return result
     owner = f"api:{socket.gethostname()}:{os.getpid()}:{uuid.uuid4()}"
     claimed = store.claim_run(
         str(durable_run["run_id"]),
@@ -1707,7 +1832,10 @@ async def scan_all(
     if claimed is None:
         current = store.get_run(str(durable_run["run_id"]))
         if current["status"] == "completed":
-            return current["result"]
+            result = _public_scan_result(current["result"], audience)
+            if result is None:
+                raise HTTPException(403, "Scanner result audience mismatch")
+            return result
         raise HTTPException(
             409,
             {
@@ -1717,11 +1845,16 @@ async def scan_all(
             },
         )
     try:
-        return await _run_leased_scan(
+        result = await _run_leased_scan(
             store,
             str(claimed["run_id"]),
             owner,
+            audience=audience,
         )
+        public_result = _public_scan_result(result, audience)
+        if public_result is None:
+            raise HTTPException(403, "Scanner result audience mismatch")
+        return public_result
     except Exception as error:
         try:
             store.fail(
@@ -1743,8 +1876,13 @@ async def scan_all(
 @app.get("/api/scanner/status")
 async def scanner_status():
     """Return current scanner configuration and state."""
+    audience = await _resolve_analysis_audience()
     status = _scanner_status_payload()
-    result = status.get("last_scan_result")
+    result = _public_scan_result(
+        status.get("last_scan_result"),
+        audience,
+    )
+    status["last_scan_result"] = result
     signals = result.get("signals") if isinstance(result, dict) else None
     if isinstance(signals, list):
         now = datetime.now(timezone.utc)

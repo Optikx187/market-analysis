@@ -3679,7 +3679,11 @@ async def save_credentials(
 def _require_internal_service(request: Request) -> Optional[str]:
     if settings.INTERNAL_SERVICE_AUTH_MODE.strip().lower() == "required":
         identity = request.headers.get("X-Service-Identity", "")
-        if identity not in {"data-ingestion", "notification-gateway"}:
+        if identity not in {
+            "data-ingestion",
+            "notification-gateway",
+            "quant-engine",
+        }:
             raise HTTPException(
                 403,
                 "Caller is not permitted to access provider credentials",
@@ -3722,7 +3726,7 @@ async def internal_organization_authorization(
     caller: Optional[str] = Depends(_require_internal_service),
     db: AsyncSession = Depends(get_db),
 ):
-    if caller not in {None, "data-ingestion"}:
+    if caller not in {None, "data-ingestion", "quant-engine"}:
         raise HTTPException(
             403,
             "Caller is not permitted to authorize tenant resources",
@@ -3760,7 +3764,11 @@ async def internal_provider_credentials(
     normalized_provider = provider.strip().lower()
     if (
         caller is not None
-        and normalized_provider not in CREDENTIAL_PROVIDERS_BY_SERVICE[caller]
+        and (
+            caller not in CREDENTIAL_PROVIDERS_BY_SERVICE
+            or normalized_provider
+            not in CREDENTIAL_PROVIDERS_BY_SERVICE[caller]
+        )
     ):
         raise HTTPException(
             403,
