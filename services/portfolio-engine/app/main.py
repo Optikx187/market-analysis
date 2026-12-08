@@ -3029,6 +3029,11 @@ async def _refresh_action_items(db: AsyncSession, user_key: str) -> dict[str, in
     """Upsert every active source into the durable inbox without creating duplicates."""
     now = _utc_now()
     candidates, evaluated_source_types = await _collect_action_candidates(db)
+    workspace_scoped_types = (
+        {"opportunity", "data_quality", "earnings"}
+        if _request_organization.get().strip()
+        else set()
+    )
     existing_result = await db.execute(select(ActionItem).where(ActionItem.user_key == user_key))
     existing = {item.source_key: item for item in existing_result.scalars().all()}
     created = 0
@@ -3092,6 +3097,7 @@ async def _refresh_action_items(db: AsyncSession, user_key: str) -> dict[str, in
             source_key in active_keys
             or not item.source_active
             or item.source_type not in evaluated_source_types
+            or item.source_type in workspace_scoped_types
         ):
             continue
         item.source_active = False

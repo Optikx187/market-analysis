@@ -368,6 +368,40 @@ def test_expired_snooze_returns_to_open(env):
     assert client.get(f"/api/action-items/{item_id}").json()["status"] == "open"
 
 
+def test_workspace_refresh_does_not_clear_another_workspace_snooze(
+    env,
+    monkeypatch,
+):
+    client = env.client()
+    organization_a = "00000000-0000-7000-8000-00000000000a"
+    organization_b = "00000000-0000-7000-8000-00000000000b"
+    client.post(
+        "/api/action-items/refresh",
+        headers={"X-Organization-Id": organization_a},
+    )
+    item_id = _by_key(client.get("/api/action-items").json())[
+        "earnings:AAPL"
+    ]["id"]
+    client.post(
+        f"/api/action-items/{item_id}/snooze",
+        json={"minutes": 60},
+    )
+
+    async def no_earnings() -> dict[str, object]:
+        return {"upcoming": []}
+
+    monkeypatch.setattr(main, "_fetch_upcoming_earnings", no_earnings)
+    refreshed = client.post(
+        "/api/action-items/refresh",
+        headers={"X-Organization-Id": organization_b},
+    )
+
+    assert refreshed.status_code == 200
+    assert client.get(
+        f"/api/action-items/{item_id}",
+    ).json()["status"] == "snoozed"
+
+
 def test_mandatory_items_ignore_ordinary_filters(client):
     client.post("/api/action-items/refresh")
     filtered = client.get("/api/action-items?category=opportunity").json()
