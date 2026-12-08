@@ -33,7 +33,20 @@ from app.service_auth import (
     ServiceBoundaryMiddleware,
     validate_service_auth_configuration,
 )
-from app.models import Asset, AssetType, Candle, PriceAlert
+from app.models import (
+    Asset,
+    AssetType,
+    Candle,
+    PriceAlert,
+    WatchlistEntry,
+)
+from app.tenant_context import (
+    TenantContext,
+    require_price_alerts_read,
+    require_price_alerts_write,
+    require_watchlist_read,
+    require_watchlist_write,
+)
 
 CRYPTO_NAMES_SET = set(CRYPTO_NAMES.keys())
 
@@ -111,6 +124,43 @@ class QuoteResponse(BaseModel):
     updated_at: str
 
 
+def _watchlist_assets(context: TenantContext):
+    return (
+        select(Asset)
+        .join(
+            WatchlistEntry,
+            WatchlistEntry.asset_id == Asset.id,
+        )
+        .where(
+            WatchlistEntry.tenant_id == context.tenant_id,
+            WatchlistEntry.user_key == context.user_key,
+            Asset.is_active == True,
+        )
+    )
+
+
+async def _owned_asset(
+    db: AsyncSession,
+    *,
+    ticker: str,
+    context: TenantContext,
+) -> tuple[Asset, WatchlistEntry] | None:
+    result = await db.execute(
+        select(Asset, WatchlistEntry)
+        .join(
+            WatchlistEntry,
+            WatchlistEntry.asset_id == Asset.id,
+        )
+        .where(
+            WatchlistEntry.tenant_id == context.tenant_id,
+            WatchlistEntry.user_key == context.user_key,
+            Asset.ticker == ticker.strip().upper(),
+            Asset.is_active == True,
+        )
+    )
+    return result.first()
+
+
 async def _asset_data_quality(
     db: AsyncSession, asset: Asset, interval: str = "1d",
 ) -> DataQualityReport:
@@ -119,9 +169,11 @@ async def _asset_data_quality(
 
 
 async def _all_data_quality(
-    db: AsyncSession, interval: str = "1d",
+    db: AsyncSession,
+    context: TenantContext,
+    interval: str = "1d",
 ) -> list[DataQualityReport]:
-    result = await db.execute(select(Asset).where(Asset.is_active == True))
+    result = await db.execute(_watchlist_assets(context))
     assets = result.scalars().all()
     if not assets:
         return []
@@ -315,6 +367,7 @@ app.add_middleware(
     allow_headers=[
         "Authorization",
         "Content-Type",
+        "X-Organization-Id",
         "X-Live-Operator-Token",
         "X-Settings-Operator-Token",
     ],
@@ -333,37 +386,65 @@ async def health():
 
 
 @app.get("/api/assets", response_model=list[AssetResponse])
-async def list_assets(db: AsyncSession = Depends(get_db)):
-    result = await db.execute(select(Asset).where(Asset.is_active == True).order_by(Asset.ticker))
+async def list_assets(
+    context: TenantContext = Depends(require_watchlist_read),
+    db: AsyncSession = Depends(get_db),
+):
+    result = await db.execute(_watchlist_assets(context).order_by(Asset.ticker))
     return result.scalars().all()
 
 
 @app.post("/api/assets", response_model=AssetResponse)
-async def add_asset(payload: AssetCreate, db: AsyncSession = Depends(get_db)):
+async def add_asset(
+    payload: AssetCreate,
+    context: TenantContext = Depends(require_watchlist_write),
+    db: AsyncSession = Depends(get_db),
+):
+    ticker = payload.ticker.strip().upper()
     existing = await db.execute(
-        select(Asset).where(Asset.ticker == payload.ticker.strip().upper()),
+        select(Asset).where(Asset.ticker == ticker),
     )
-    existing_assets = existing.scalars().all()
-    if existing_assets:
-        active = [a for a in existing_assets if a.is_active]
-        if active:
+    asset = existing.scalar_one_or_none()
+    needs_refresh = asset is None
+    if asset is None:
+        asset_type = (
+            AssetType.CRYPTO
+            if payload.asset_type.lower() == "crypto"
+            else AssetType.STOCK
+        )
+        asset = Asset(
+            ticker=ticker,
+            name=payload.name.strip(),
+            asset_type=asset_type,
+        )
+        db.add(asset)
+        await db.flush()
+    else:
+        owned = await db.execute(
+            select(WatchlistEntry.id).where(
+                WatchlistEntry.tenant_id == context.tenant_id,
+                WatchlistEntry.user_key == context.user_key,
+                WatchlistEntry.asset_id == asset.id,
+            )
+        )
+        if owned.scalar_one_or_none() is not None:
             raise HTTPException(400, "Asset already exists")
-        # Reactivate the first inactive asset
-        existing_asset = existing_assets[0]
-        existing_asset.is_active = True
-        existing_asset.name = payload.name
-        await db.commit()
-        await db.refresh(existing_asset)
-        asyncio.create_task(refresh_asset_data(existing_asset.ticker, existing_asset.asset_type))
-        return existing_asset
-    asset_type = AssetType.CRYPTO if payload.asset_type.lower() == "crypto" else AssetType.STOCK
-    asset = Asset(
-        ticker=payload.ticker.strip().upper(), name=payload.name.strip(), asset_type=asset_type,
+        needs_refresh = not asset.is_active
+        asset.is_active = True
+        asset.name = payload.name.strip()
+    db.add(
+        WatchlistEntry(
+            tenant_id=context.tenant_id,
+            user_key=context.user_key,
+            asset_id=asset.id,
+        )
     )
-    db.add(asset)
     await db.commit()
     await db.refresh(asset)
-    asyncio.create_task(refresh_asset_data(asset.ticker, asset.asset_type))
+    if needs_refresh:
+        asyncio.create_task(
+            refresh_asset_data(asset.ticker, asset.asset_type)
+        )
     return asset
 
 
@@ -374,40 +455,72 @@ class AssetImportItem(BaseModel):
 
 
 @app.get("/api/assets/export")
-async def export_assets(db: AsyncSession = Depends(get_db)):
+async def export_assets(
+    context: TenantContext = Depends(require_watchlist_read),
+    db: AsyncSession = Depends(get_db),
+):
     """Export all active assets as a JSON list."""
-    result = await db.execute(select(Asset).where(Asset.is_active == True).order_by(Asset.ticker))
+    result = await db.execute(_watchlist_assets(context).order_by(Asset.ticker))
     assets = result.scalars().all()
     return [{"ticker": a.ticker, "name": a.name, "asset_type": a.asset_type} for a in assets]
 
 
 @app.post("/api/assets/import")
-async def import_assets(items: list[AssetImportItem], db: AsyncSession = Depends(get_db)):
+async def import_assets(
+    items: list[AssetImportItem],
+    context: TenantContext = Depends(require_watchlist_write),
+    db: AsyncSession = Depends(get_db),
+):
     """Bulk-import assets. Skips duplicates and reactivates soft-deleted tickers."""
     added = []
     skipped = []
     reactivated = []
+    refresh_tickers = []
     for item in items:
         t = item.ticker.strip().upper()
+        classification = "added"
         existing = await db.execute(select(Asset).where(Asset.ticker == t))
-        existing_assets = existing.scalars().all()
-        if existing_assets:
-            active = [a for a in existing_assets if a.is_active]
-            if active:
+        asset = existing.scalar_one_or_none()
+        if asset is None:
+            asset_type = (
+                AssetType.CRYPTO
+                if item.asset_type.lower() == "crypto"
+                else AssetType.STOCK
+            )
+            asset = Asset(ticker=t, name=item.name, asset_type=asset_type)
+            db.add(asset)
+            await db.flush()
+            refresh_tickers.append(t)
+        else:
+            owned = await db.execute(
+                select(WatchlistEntry.id).where(
+                    WatchlistEntry.tenant_id == context.tenant_id,
+                    WatchlistEntry.user_key == context.user_key,
+                    WatchlistEntry.asset_id == asset.id,
+                )
+            )
+            if owned.scalar_one_or_none() is not None:
                 skipped.append(t)
                 continue
-            ex = existing_assets[0]
-            ex.is_active = True
-            ex.name = item.name
+            if not asset.is_active:
+                asset.is_active = True
+                asset.name = item.name
+                classification = "reactivated"
+                refresh_tickers.append(t)
+        db.add(
+            WatchlistEntry(
+                tenant_id=context.tenant_id,
+                user_key=context.user_key,
+                asset_id=asset.id,
+            )
+        )
+        if classification == "reactivated":
             reactivated.append(t)
-            continue
-        asset_type = AssetType.CRYPTO if item.asset_type.lower() == "crypto" else AssetType.STOCK
-        asset = Asset(ticker=t, name=item.name, asset_type=asset_type)
-        db.add(asset)
-        added.append(t)
+        else:
+            added.append(t)
     await db.commit()
     # Trigger background data refresh for new/reactivated assets
-    for t in added + reactivated:
+    for t in refresh_tickers:
         r = await db.execute(select(Asset).where(Asset.ticker == t))
         a = r.scalar_one_or_none()
         if a:
@@ -416,9 +529,12 @@ async def import_assets(items: list[AssetImportItem], db: AsyncSession = Depends
 
 
 @app.get("/api/assets/candle-counts")
-async def get_all_candle_counts(db: AsyncSession = Depends(get_db)):
+async def get_all_candle_counts(
+    context: TenantContext = Depends(require_watchlist_read),
+    db: AsyncSession = Depends(get_db),
+):
     """Return candle counts for all active assets in a single request."""
-    result = await db.execute(select(Asset).where(Asset.is_active == True))
+    result = await db.execute(_watchlist_assets(context))
     assets = result.scalars().all()
     counts: dict[str, int] = {}
     for asset in assets:
@@ -428,29 +544,39 @@ async def get_all_candle_counts(db: AsyncSession = Depends(get_db)):
 
 @app.get("/api/data-quality")
 async def get_all_data_quality(
-    interval: str = "1d", db: AsyncSession = Depends(get_db),
+    interval: str = "1d",
+    context: TenantContext = Depends(require_watchlist_read),
+    db: AsyncSession = Depends(get_db),
 ):
-    reports = await _all_data_quality(db, interval)
+    reports = await _all_data_quality(db, context, interval)
     return {report.ticker: report.to_dict() for report in reports}
 
 
 @app.get("/api/data-quality/{ticker}")
 async def get_data_quality(
-    ticker: str, interval: str = "1d", db: AsyncSession = Depends(get_db),
+    ticker: str,
+    interval: str = "1d",
+    context: TenantContext = Depends(require_watchlist_read),
+    db: AsyncSession = Depends(get_db),
 ):
-    result = await db.execute(
-        select(Asset).where(Asset.ticker == ticker.strip().upper(), Asset.is_active == True)
+    owned = await _owned_asset(
+        db,
+        ticker=ticker,
+        context=context,
     )
-    asset = result.scalar_one_or_none()
-    if not asset:
+    if owned is None:
         raise HTTPException(404, "Asset not found")
+    asset, _ = owned
     return (await _asset_data_quality(db, asset, interval)).to_dict()
 
 
 @app.post("/api/assets/refresh-all")
-async def refresh_all_assets(db: AsyncSession = Depends(get_db)):
+async def refresh_all_assets(
+    context: TenantContext = Depends(require_watchlist_write),
+    db: AsyncSession = Depends(get_db),
+):
     """Refresh historical data for all active assets."""
-    result = await db.execute(select(Asset).where(Asset.is_active == True))
+    result = await db.execute(_watchlist_assets(context))
     assets = result.scalars().all()
     results: dict[str, dict] = {}
     for asset in assets:
@@ -480,26 +606,39 @@ async def refresh_all_assets(db: AsyncSession = Depends(get_db)):
 
 
 @app.delete("/api/assets/{ticker}")
-async def remove_asset(ticker: str, db: AsyncSession = Depends(get_db)):
-    result = await db.execute(
-        select(Asset).where(Asset.ticker == ticker.strip().upper(), Asset.is_active == True)
-    )
-    assets = result.scalars().all()
-    if not assets:
+async def remove_asset(
+    ticker: str,
+    context: TenantContext = Depends(require_watchlist_write),
+    db: AsyncSession = Depends(get_db),
+):
+    owned = await _owned_asset(db, ticker=ticker, context=context)
+    if owned is None:
         raise HTTPException(404, "Asset not found")
-    for asset in assets:
+    asset, entry = owned
+    await db.delete(entry)
+    await db.flush()
+    remaining = await db.execute(
+        select(WatchlistEntry.id)
+        .where(WatchlistEntry.asset_id == asset.id)
+        .limit(1)
+    )
+    if remaining.scalar_one_or_none() is None:
         asset.is_active = False
     await db.commit()
     return {"status": "removed", "ticker": ticker.strip().upper()}
 
 
 @app.post("/api/assets/{ticker}/refresh")
-async def refresh_asset(ticker: str, db: AsyncSession = Depends(get_db)):
+async def refresh_asset(
+    ticker: str,
+    context: TenantContext = Depends(require_watchlist_write),
+    db: AsyncSession = Depends(get_db),
+):
     """Manually refresh historical data for an asset."""
-    result = await db.execute(select(Asset).where(Asset.ticker == ticker.strip().upper()))
-    asset = result.scalar_one_or_none()
-    if not asset:
+    owned = await _owned_asset(db, ticker=ticker, context=context)
+    if owned is None:
         raise HTTPException(404, "Asset not found")
+    asset, _ = owned
     if not asset.is_active:
         raise HTTPException(400, "Asset is not active")
 
@@ -762,9 +901,12 @@ async def get_quote(ticker: str, asset_type: str = "stock"):
 
 
 @app.get("/api/status")
-async def system_status(db: AsyncSession = Depends(get_db)):
+async def system_status(
+    context: TenantContext = Depends(require_watchlist_read),
+    db: AsyncSession = Depends(get_db),
+):
     """Return service uptime, connectivity, and aggregate data quality."""
-    reports = await _all_data_quality(db)
+    reports = await _all_data_quality(db, context)
     blocked = sum(not report.is_eligible for report in reports)
     warnings = sum(report.status == "warning" for report in reports)
     return {
@@ -799,11 +941,15 @@ async def credential_status():
 
 
 @app.post("/api/data/refresh/{ticker}")
-async def refresh_data(ticker: str, db: AsyncSession = Depends(get_db)):
-    result = await db.execute(select(Asset).where(Asset.ticker == ticker.strip().upper()))
-    asset = result.scalar_one_or_none()
-    if not asset:
+async def refresh_data(
+    ticker: str,
+    context: TenantContext = Depends(require_watchlist_write),
+    db: AsyncSession = Depends(get_db),
+):
+    owned = await _owned_asset(db, ticker=ticker, context=context)
+    if owned is None:
         raise HTTPException(404, "Asset not found")
+    asset, _ = owned
     refresh = await refresh_asset_data(asset.ticker, asset.asset_type)
     if refresh["status"] == "failed":
         raise HTTPException(502, "Every provider refresh interval failed")
@@ -830,10 +976,17 @@ class PriceAlertResponse(BaseModel):
 
 
 @app.get("/api/price-alerts/check")
-async def check_price_alerts(db: AsyncSession = Depends(get_db)):
+async def check_price_alerts(
+    context: TenantContext = Depends(require_price_alerts_write),
+    db: AsyncSession = Depends(get_db),
+):
     """Check all active price alerts against current prices and trigger if met."""
     result = await db.execute(
-        select(PriceAlert).where(PriceAlert.triggered == False)
+        select(PriceAlert).where(
+            PriceAlert.tenant_id == context.tenant_id,
+            PriceAlert.user_key == context.user_key,
+            PriceAlert.triggered == False,
+        )
     )
     alerts = result.scalars().all()
     triggered_alerts = []
@@ -875,12 +1028,18 @@ async def check_price_alerts(db: AsyncSession = Depends(get_db)):
 
 
 @app.post("/api/price-alerts")
-async def create_price_alert(payload: PriceAlertCreate, db: AsyncSession = Depends(get_db)):
+async def create_price_alert(
+    payload: PriceAlertCreate,
+    context: TenantContext = Depends(require_price_alerts_write),
+    db: AsyncSession = Depends(get_db),
+):
     """Create a new price alert."""
     condition = payload.condition.lower()
     if condition not in ("above", "below"):
         raise HTTPException(400, "Condition must be 'above' or 'below'")
     alert = PriceAlert(
+        tenant_id=context.tenant_id,
+        user_key=context.user_key,
         ticker=payload.ticker.strip().upper(),
         condition=condition,
         threshold=payload.threshold,
@@ -900,9 +1059,19 @@ async def create_price_alert(payload: PriceAlertCreate, db: AsyncSession = Depen
 
 
 @app.get("/api/price-alerts")
-async def list_price_alerts(db: AsyncSession = Depends(get_db)):
+async def list_price_alerts(
+    context: TenantContext = Depends(require_price_alerts_read),
+    db: AsyncSession = Depends(get_db),
+):
     """List all price alerts (active and triggered)."""
-    result = await db.execute(select(PriceAlert).order_by(PriceAlert.created_at.desc()))
+    result = await db.execute(
+        select(PriceAlert)
+        .where(
+            PriceAlert.tenant_id == context.tenant_id,
+            PriceAlert.user_key == context.user_key,
+        )
+        .order_by(PriceAlert.created_at.desc())
+    )
     alerts = result.scalars().all()
     return [
         {
@@ -919,9 +1088,19 @@ async def list_price_alerts(db: AsyncSession = Depends(get_db)):
 
 
 @app.delete("/api/price-alerts/{alert_id}")
-async def delete_price_alert(alert_id: int, db: AsyncSession = Depends(get_db)):
+async def delete_price_alert(
+    alert_id: int,
+    context: TenantContext = Depends(require_price_alerts_write),
+    db: AsyncSession = Depends(get_db),
+):
     """Delete a price alert."""
-    result = await db.execute(select(PriceAlert).where(PriceAlert.id == alert_id))
+    result = await db.execute(
+        select(PriceAlert).where(
+            PriceAlert.id == alert_id,
+            PriceAlert.tenant_id == context.tenant_id,
+            PriceAlert.user_key == context.user_key,
+        )
+    )
     alert = result.scalar_one_or_none()
     if not alert:
         raise HTTPException(404, "Price alert not found")
@@ -991,12 +1170,15 @@ async def get_earnings(ticker: str):
 
 
 @app.get("/api/earnings/upcoming/all")
-async def get_upcoming_earnings(db: AsyncSession = Depends(get_db)):
+async def get_upcoming_earnings(
+    context: TenantContext = Depends(require_watchlist_read),
+    db: AsyncSession = Depends(get_db),
+):
     """Get earnings dates for all watchlist tickers within the next 14 days."""
     if settings.MARKET_DATA_MODE.strip().lower() == "fake":
-        result = await db.execute(select(Asset).where(Asset.is_active == True))
+        result = await db.execute(_watchlist_assets(context))
         return {"upcoming": [], "checked": len(result.scalars().all())}
-    result = await db.execute(select(Asset).where(Asset.is_active == True))
+    result = await db.execute(_watchlist_assets(context))
     assets = result.scalars().all()
     upcoming = []
     now = datetime.now(timezone.utc)

@@ -11,6 +11,7 @@ import stat
 import tempfile
 import uuid
 from contextlib import asynccontextmanager
+from contextvars import ContextVar
 from decimal import Decimal
 from pathlib import Path
 from typing import Optional
@@ -365,16 +366,32 @@ async def get_or_create_portfolio(db: AsyncSession) -> Portfolio:
 
 
 def _internal_headers() -> dict[str, str]:
+    context_headers = {
+        "X-Organization-Id": settings.PORTFOLIO_TENANT_ID,
+        "X-User-Key": current_user_key() or DEFAULT_USER_KEY,
+    }
     if (
         settings.INTERNAL_SERVICE_AUTH_MODE.strip().lower()
         == "development-disabled"
         and not settings.PORTFOLIO_ENGINE_INTERNAL_TOKEN.strip()
     ):
-        return {}
-    return service_headers(
-        "portfolio-engine",
-        settings.PORTFOLIO_ENGINE_INTERNAL_TOKEN,
-    )
+        headers = context_headers
+    else:
+        headers = {
+            **service_headers(
+                "portfolio-engine",
+                settings.PORTFOLIO_ENGINE_INTERNAL_TOKEN,
+            ),
+            **context_headers,
+        }
+    authorization = _request_authorization.get().strip()
+    organization = _request_organization.get().strip()
+    if authorization.startswith("Bearer "):
+        headers["Authorization"] = authorization
+        headers.pop("X-User-Key", None)
+    if organization:
+        headers["X-Organization-Id"] = organization
+    return headers
 
 
 def _risk_limits() -> RiskLimits:
@@ -642,6 +659,7 @@ app.add_middleware(
     allow_headers=[
         "Authorization",
         "Content-Type",
+        "X-Organization-Id",
         "X-Live-Operator-Token",
         "X-Settings-Operator-Token",
     ],
@@ -659,6 +677,15 @@ PUBLIC_API_PATHS = {
     "/api/auth/status",
 }
 
+_request_authorization: ContextVar[str] = ContextVar(
+    "portfolio_request_authorization",
+    default="",
+)
+_request_organization: ContextVar[str] = ContextVar(
+    "portfolio_request_organization",
+    default="",
+)
+
 
 @app.middleware("http")
 async def enforce_authentication_boundary(request: Request, call_next):
@@ -675,9 +702,17 @@ async def enforce_authentication_boundary(request: Request, call_next):
             return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
 
     token = set_current_user_key(user_key)
+    authorization_token = _request_authorization.set(
+        request.headers.get("Authorization", "")
+    )
+    organization_token = _request_organization.set(
+        request.headers.get("X-Organization-Id", "")
+    )
     try:
         return await call_next(request)
     finally:
+        _request_authorization.reset(authorization_token)
+        _request_organization.reset(organization_token)
         reset_current_user_key(token)
 
 
@@ -3659,6 +3694,55 @@ def _require_internal_service(request: Request) -> Optional[str]:
     if not presented_token or not hmac.compare_digest(presented_token, configured_token):
         raise HTTPException(401, "Missing or invalid internal service token")
     return None
+
+
+TENANT_RESOURCE_PERMISSIONS = frozenset({
+    "watchlist.read",
+    "watchlist.write",
+    "price_alerts.read",
+    "price_alerts.write",
+})
+
+
+class InternalOrganizationAuthorizationRequest(BaseModel):
+    organization_id: str
+    permission: str
+
+
+@app.post("/internal/organizations/authorize")
+async def internal_organization_authorization(
+    payload: InternalOrganizationAuthorizationRequest,
+    request: Request,
+    caller: Optional[str] = Depends(_require_internal_service),
+    db: AsyncSession = Depends(get_db),
+):
+    if caller not in {None, "data-ingestion"}:
+        raise HTTPException(
+            403,
+            "Caller is not permitted to authorize tenant resources",
+        )
+    if payload.permission not in TENANT_RESOURCE_PERMISSIONS:
+        raise HTTPException(400, "Unsupported tenant resource permission")
+
+    user_key = get_current_user(request) or DEFAULT_USER_KEY
+    organization_id = organizations.parse_organization_id(
+        payload.organization_id
+    )
+    context_token = set_current_user_key(user_key)
+    try:
+        membership = await organizations.require_permission(
+            db,
+            organization_id=organization_id,
+            permission=payload.permission,
+        )
+    finally:
+        reset_current_user_key(context_token)
+    return {
+        "organization_id": str(organization_id),
+        "user_key": user_key,
+        "role": membership.role,
+        "permission": payload.permission,
+    }
 
 
 @app.get("/internal/credentials/{provider}")

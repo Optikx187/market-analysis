@@ -8,12 +8,13 @@ import socket
 import time
 import uuid
 from contextlib import asynccontextmanager
+from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
 from typing import Awaitable, Callable, Literal, Optional, TypeVar
 
 import httpx
 import pandas as pd
-from fastapi import FastAPI, Header, HTTPException
+from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
@@ -198,6 +199,7 @@ app.add_middleware(
     allow_headers=[
         "Authorization",
         "Content-Type",
+        "X-Organization-Id",
         "X-Live-Operator-Token",
         "X-Settings-Operator-Token",
     ],
@@ -208,6 +210,30 @@ app.add_middleware(
     allowed_callers=settings.internal_allowed_callers,
     max_body_bytes=settings.INTERNAL_MAX_REQUEST_BODY_BYTES,
 )
+
+_request_authorization: ContextVar[str] = ContextVar(
+    "quant_request_authorization",
+    default="",
+)
+_request_organization: ContextVar[str] = ContextVar(
+    "quant_request_organization",
+    default="",
+)
+
+
+@app.middleware("http")
+async def capture_tenant_request_context(request: Request, call_next):
+    authorization_token = _request_authorization.set(
+        request.headers.get("Authorization", "")
+    )
+    organization_token = _request_organization.set(
+        request.headers.get("X-Organization-Id", "")
+    )
+    try:
+        return await call_next(request)
+    finally:
+        _request_authorization.reset(authorization_token)
+        _request_organization.reset(organization_token)
 
 
 class SignalResponse(BaseModel):
@@ -351,21 +377,40 @@ class BacktestRequest(BaseModel):
 
 
 def _internal_headers() -> dict[str, str]:
+    headers = {
+        "X-Organization-Id": settings.RESEARCH_TENANT_ID,
+        "X-User-Key": settings.RESEARCH_USER_KEY,
+    }
     if (
         settings.INTERNAL_SERVICE_AUTH_MODE.strip().lower()
         == "development-disabled"
         and not settings.QUANT_ENGINE_INTERNAL_TOKEN.strip()
     ):
-        return {}
-    return service_headers(
-        "quant-engine",
-        settings.QUANT_ENGINE_INTERNAL_TOKEN,
-    )
+        return headers
+    return {
+        **service_headers(
+            "quant-engine",
+            settings.QUANT_ENGINE_INTERNAL_TOKEN,
+        ),
+        **headers,
+    }
+
+
+def _data_ingestion_headers() -> dict[str, str]:
+    headers = _internal_headers()
+    authorization = _request_authorization.get().strip()
+    organization = _request_organization.get().strip()
+    if authorization.startswith("Bearer "):
+        headers["Authorization"] = authorization
+        headers.pop("X-User-Key", None)
+    if organization:
+        headers["X-Organization-Id"] = organization
+    return headers
 
 
 async def fetch_candles_from_service_a(ticker: str, interval: str = "1d") -> pd.DataFrame:
     url = f"{settings.DATA_INGESTION_URL}/api/candles/{ticker}"
-    async with httpx.AsyncClient(headers=_internal_headers()) as client:
+    async with httpx.AsyncClient(headers=_data_ingestion_headers()) as client:
         resp = await client.get(url, params={"interval": interval}, timeout=30)
         resp.raise_for_status()
         data = resp.json()
@@ -539,7 +584,7 @@ def _regime_analysis(
 
 async def _fetch_assets() -> list[dict]:
     url = f"{settings.DATA_INGESTION_URL}/api/assets"
-    async with httpx.AsyncClient(headers=_internal_headers()) as client:
+    async with httpx.AsyncClient(headers=_data_ingestion_headers()) as client:
         resp = await client.get(url, timeout=15)
         resp.raise_for_status()
     return resp.json()
@@ -547,7 +592,7 @@ async def _fetch_assets() -> list[dict]:
 
 async def _fetch_data_quality(ticker: str, interval: str = "1d") -> DataQualityResponse:
     url = f"{settings.DATA_INGESTION_URL}/api/data-quality/{ticker}"
-    async with httpx.AsyncClient(headers=_internal_headers()) as client:
+    async with httpx.AsyncClient(headers=_data_ingestion_headers()) as client:
         resp = await client.get(url, params={"interval": interval}, timeout=15)
         resp.raise_for_status()
     return DataQualityResponse.model_validate(resp.json())
@@ -555,7 +600,7 @@ async def _fetch_data_quality(ticker: str, interval: str = "1d") -> DataQualityR
 
 async def _fetch_all_data_quality(interval: str = "1d") -> dict[str, DataQualityResponse]:
     url = f"{settings.DATA_INGESTION_URL}/api/data-quality"
-    async with httpx.AsyncClient(headers=_internal_headers()) as client:
+    async with httpx.AsyncClient(headers=_data_ingestion_headers()) as client:
         resp = await client.get(url, params={"interval": interval}, timeout=30)
         resp.raise_for_status()
     return {
@@ -610,7 +655,9 @@ async def _process_signal_via_portfolio(signal_data: dict) -> Optional[dict]:
 async def _fetch_upcoming_earnings() -> dict[str, dict[str, object]]:
     url = f"{settings.DATA_INGESTION_URL}/api/earnings/upcoming/all"
     try:
-        async with httpx.AsyncClient(headers=_internal_headers()) as client:
+        async with httpx.AsyncClient(
+            headers=_data_ingestion_headers()
+        ) as client:
             response = await client.get(url, timeout=30)
             response.raise_for_status()
         payload = response.json()

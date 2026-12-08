@@ -45,6 +45,36 @@ def test_quant_internal_calls_use_quant_identity(
     assert main._internal_headers() == {
         "X-Service-Identity": "quant-engine",
         "X-Internal-Service-Token": token,
+        "X-Organization-Id": main.settings.RESEARCH_TENANT_ID,
+        "X-User-Key": main.settings.RESEARCH_USER_KEY,
+    }
+
+
+def test_data_calls_forward_active_authenticated_workspace(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    token = "quant-internal-token-value-0000000001"
+    monkeypatch.setattr(main.settings, "INTERNAL_SERVICE_AUTH_MODE", "required")
+    monkeypatch.setattr(main.settings, "QUANT_ENGINE_INTERNAL_TOKEN", token)
+    authorization_token = main._request_authorization.set(
+        "Bearer active-user-token"
+    )
+    organization_token = main._request_organization.set(
+        "00000000-0000-7000-8000-00000000000a"
+    )
+    try:
+        headers = main._data_ingestion_headers()
+    finally:
+        main._request_authorization.reset(authorization_token)
+        main._request_organization.reset(organization_token)
+
+    assert headers == {
+        "X-Service-Identity": "quant-engine",
+        "X-Internal-Service-Token": token,
+        "Authorization": "Bearer active-user-token",
+        "X-Organization-Id": (
+            "00000000-0000-7000-8000-00000000000a"
+        ),
     }
 
 

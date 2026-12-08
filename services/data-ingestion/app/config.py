@@ -1,3 +1,4 @@
+import uuid
 from urllib.parse import urlparse
 
 from pydantic import Field, model_validator
@@ -9,6 +10,12 @@ class Settings(BaseSettings):
     MARKET_DATA_STORAGE_BACKEND: str = "sqlite-transition"
     QUANT_ENGINE_URL: str = "http://quant-engine:8001"
     PORTFOLIO_ENGINE_URL: str = "http://portfolio-engine:8002"
+    PORTFOLIO_TENANT_ID: str = "00000000-0000-7000-8000-000000000001"
+    AUTH_ENABLED: bool = False
+    ORGANIZATION_ENFORCEMENT_ENABLED: bool = True
+    LEGACY_CONFIG_OWNER_TENANT_ID: str = ""
+    LEGACY_CONFIG_OWNER_USER_KEY: str = "default"
+    LEGACY_CONFIG_OWNERSHIP_CONFIRMED: bool = False
     INTERNAL_SERVICE_TOKEN: str = ""
     INTERNAL_SERVICE_AUTH_MODE: str = "development-disabled"
     EDGE_INTERNAL_TOKEN: str = ""
@@ -65,6 +72,13 @@ class Settings(BaseSettings):
             "portfolio-engine": self.PORTFOLIO_ENGINE_INTERNAL_TOKEN,
         }
 
+    @property
+    def legacy_config_owner_tenant_id(self) -> str:
+        return (
+            self.LEGACY_CONFIG_OWNER_TENANT_ID.strip()
+            or self.PORTFOLIO_TENANT_ID.strip()
+        )
+
     @model_validator(mode="after")
     def validate_deployment_profile(self) -> "Settings":
         profile = self.DEPLOYMENT_PROFILE.strip().lower()
@@ -88,6 +102,29 @@ class Settings(BaseSettings):
         ):
             raise ValueError(
                 "sqlite-transition market-data storage requires an async SQLite DATABASE_URL"
+            )
+        try:
+            uuid.UUID(self.PORTFOLIO_TENANT_ID)
+            uuid.UUID(self.legacy_config_owner_tenant_id)
+        except ValueError as exc:
+            raise ValueError(
+                "PORTFOLIO_TENANT_ID and LEGACY_CONFIG_OWNER_TENANT_ID "
+                "must be UUIDs"
+            ) from exc
+        if not self.LEGACY_CONFIG_OWNER_USER_KEY.strip():
+            raise ValueError("LEGACY_CONFIG_OWNER_USER_KEY must not be empty")
+        if self.AUTH_ENABLED and not self.ORGANIZATION_ENFORCEMENT_ENABLED:
+            raise ValueError(
+                "ORGANIZATION_ENFORCEMENT_ENABLED may only be disabled "
+                "for auth-disabled single-operator compatibility"
+            )
+        if (
+            self.AUTH_ENABLED
+            and self.INTERNAL_SERVICE_AUTH_MODE.strip().lower()
+            != "required"
+        ):
+            raise ValueError(
+                "Authenticated data-ingestion requires internal service authentication"
             )
         if self.MARKET_DATA_OVERLAP_BARS < 1:
             raise ValueError("MARKET_DATA_OVERLAP_BARS must be at least 1")
