@@ -30,16 +30,23 @@ def _legacy_rows_exist() -> bool:
 
 
 def _require_confirmed_legacy_owner() -> None:
-    if (
-        settings.AUTH_ENABLED
-        and _legacy_rows_exist()
-        and not settings.LEGACY_CONFIG_OWNERSHIP_CONFIRMED
-    ):
+    if not settings.AUTH_ENABLED or not _legacy_rows_exist():
+        return
+    if not settings.LEGACY_CONFIG_OWNERSHIP_CONFIRMED:
         raise RuntimeError(
             "Legacy watchlist and price-alert ownership is ambiguous. "
             "Review LEGACY_CONFIG_OWNER_TENANT_ID and "
             "LEGACY_CONFIG_OWNER_USER_KEY, then set "
             "LEGACY_CONFIG_OWNERSHIP_CONFIRMED=true before migrating."
+        )
+    if (
+        not settings.LEGACY_CONFIG_OWNER_TENANT_ID.strip()
+        or settings.LEGACY_CONFIG_OWNER_USER_KEY.strip() == "default"
+    ):
+        raise RuntimeError(
+            "Authenticated legacy migration requires an explicit owner. "
+            "Set LEGACY_CONFIG_OWNER_TENANT_ID to the reviewed organization "
+            "UUID and LEGACY_CONFIG_OWNER_USER_KEY to its registered user ID."
         )
 
 

@@ -249,12 +249,27 @@ def test_authenticated_legacy_migration_requires_owner_confirmation(
         "LEGACY_CONFIG_OWNERSHIP_CONFIRMED",
         True,
     )
+    with pytest.raises(RuntimeError, match="requires an explicit owner"):
+        _run(database_path, "head")
+
+    owner_tenant_id = "00000000-0000-7000-8000-00000000000a"
+    owner_user_key = "registered-user-id"
+    monkeypatch.setattr(
+        settings,
+        "LEGACY_CONFIG_OWNER_TENANT_ID",
+        owner_tenant_id,
+    )
+    monkeypatch.setattr(
+        settings,
+        "LEGACY_CONFIG_OWNER_USER_KEY",
+        owner_user_key,
+    )
     _run(database_path, "head")
 
     with sqlite3.connect(database_path) as connection:
         assert connection.execute(
             "SELECT tenant_id, user_key FROM watchlist_entries"
-        ).fetchall() == [(settings.PORTFOLIO_TENANT_ID, "default")]
+        ).fetchall() == [(owner_tenant_id, owner_user_key)]
 
 
 def test_schema_validation_is_read_only_and_fails_closed(
