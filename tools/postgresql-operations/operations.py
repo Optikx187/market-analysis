@@ -15,7 +15,7 @@ from psycopg import sql
 from psycopg.rows import dict_row
 
 EXPECTED_REVISIONS = {
-    "alembic_version": "0004_data",
+    "alembic_version": "0005_data",
     "alembic_version_research": "0005_research",
     "alembic_version_portfolio": "0003_portfolio",
 }

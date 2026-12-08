@@ -80,6 +80,8 @@ def seed_market(root: Path) -> None:
         "price_alerts",
         {
             "id": 1,
+            "tenant_id": TENANT_ID,
+            "user_key": "default",
             "ticker": "AAPL",
             "condition": "above",
             "threshold": 120,
@@ -87,6 +89,18 @@ def seed_market(root: Path) -> None:
             "created_at": "2026-01-01 12:00:00",
         },
     )
+    for entry_id, asset_id in ((1, 1), (2, 2)):
+        insert(
+            connection,
+            "watchlist_entries",
+            {
+                "id": entry_id,
+                "tenant_id": TENANT_ID,
+                "user_key": "default",
+                "asset_id": asset_id,
+                "created_at": "2026-01-01 12:00:00",
+            },
+        )
     connection.commit()
     connection.close()
 

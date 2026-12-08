@@ -233,7 +233,7 @@ def main() -> int:
             ]
         ).stdout.strip().splitlines()
         expected = [
-            "data=0004_data",
+            "data=0005_data",
             "portfolio=0003_portfolio",
             "research=0005_research",
         ]

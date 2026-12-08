@@ -13,12 +13,13 @@ from importer.research import import_research
 from importer.target import Target
 
 EXPECTED_REVISIONS = {
-    "market": "0004_data",
+    "market": "0005_data",
     "research": "0005_research",
     "portfolio": "0003_portfolio",
 }
 
 DOMAIN_TABLES = {
+    "public": ("assets", "watchlist_entries"),
     "market_data": ("instruments", "instrument_symbols", "candles"),
     "research": ("backtest_runs", "backtest_artifacts"),
     "portfolio": (

@@ -493,6 +493,22 @@ def main() -> int:
             psql(
                 postgres,
                 "import_test",
+                "SELECT string_agg("
+                "w.tenant_id || '|' || w.user_key || '|' || a.ticker, "
+                "',' ORDER BY a.ticker) "
+                "FROM public.watchlist_entries w "
+                "JOIN public.assets a ON a.id=w.asset_id",
+            ),
+            (
+                "00000000-0000-7000-8000-000000000001|default|AAPL,"
+                "00000000-0000-7000-8000-000000000001|default|BTC"
+            ),
+            "tenant watchlist reconciliation",
+        )
+        assert_equal(
+            psql(
+                postgres,
+                "import_test",
                 "SELECT balance || '|' || equity || '|' || total_pnl "
                 "FROM portfolio.portfolios",
             ),

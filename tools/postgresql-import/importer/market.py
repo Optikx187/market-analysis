@@ -79,7 +79,12 @@ def import_market(
 ) -> None:
     store = "market"
     tables = set(source.tables())
-    required = {"assets", "candles", "price_alerts"}
+    required = {
+        "assets",
+        "candles",
+        "price_alerts",
+        "watchlist_entries",
+    }
     missing = required - tables
     if missing:
         report.errors.append(
@@ -202,6 +207,38 @@ def import_market(
                     raise ValueError(
                         f"target provider symbol conflicts for {ticker}"
                     )
+                runtime_asset = target.connection.execute(
+                    """
+                    SELECT ticker, name, asset_type::text AS asset_type,
+                           is_active, created_at
+                    FROM public.assets
+                    WHERE id=%s
+                    """,
+                    (row["id"],),
+                ).fetchone()
+                runtime_values = {
+                    "ticker": str(row["ticker"]),
+                    "name": str(row["name"]),
+                    "asset_type": str(row["asset_type"]),
+                    "is_active": bool(row["is_active"]),
+                    "created_at": row["created_at"],
+                }
+                if runtime_asset is None:
+                    target.connection.execute(
+                        """
+                        INSERT INTO public.assets (
+                            id, ticker, name, asset_type, is_active, created_at
+                        ) VALUES (
+                            %(id)s, %(ticker)s, %(name)s, %(asset_type)s,
+                            %(is_active)s, %(created_at)s
+                        )
+                        """,
+                        {"id": row["id"], **runtime_values},
+                    )
+                elif checksum(runtime_asset) != checksum(runtime_values):
+                    raise ValueError(
+                        f"runtime asset conflicts for {ticker}"
+                    )
             else:
                 asset_report.imported_rows += 1
         except (KeyError, TypeError, ValueError) as error:
@@ -228,6 +265,113 @@ def import_market(
         conflict_rows=asset_report.conflict_rows,
         source_checksum=asset_report.source_checksum,
         target_checksum=asset_report.target_checksum,
+    )
+    if target.mode == "apply" and asset_rows:
+        target.connection.execute(
+            """
+            SELECT setval(
+                pg_get_serial_sequence('public.assets', 'id'),
+                (SELECT MAX(id) FROM public.assets),
+                true
+            )
+            """
+        )
+
+    watchlist_rows = source.rows("watchlist_entries")
+    watchlist_report = report.table(store, "watchlist_entries")
+    watchlist_report.source_rows = len(watchlist_rows)
+    watchlist_report.source_checksum = checksum(watchlist_rows)
+    target_watchlist_rows: list[dict[str, object]] = []
+    asset_ids = {int(row["id"]) for row in asset_rows}
+    for row in watchlist_rows:
+        try:
+            asset_id = int(row["asset_id"])
+            if asset_id not in asset_ids:
+                raise ValueError(f"orphan asset_id {asset_id}")
+            target_row = {
+                "id": int(row["id"]),
+                "tenant_id": str(row["tenant_id"]),
+                "user_key": str(row["user_key"]),
+                "asset_id": asset_id,
+                "created_at": row["created_at"],
+            }
+            target_watchlist_rows.append(target_row)
+            if target.mode == "apply":
+                existing = target.connection.execute(
+                    """
+                    SELECT id, tenant_id, user_key, asset_id, created_at
+                    FROM public.watchlist_entries
+                    WHERE id=%s
+                    """,
+                    (target_row["id"],),
+                ).fetchone()
+                if existing is None:
+                    target.connection.execute(
+                        """
+                        INSERT INTO public.watchlist_entries (
+                            id, tenant_id, user_key, asset_id, created_at
+                        ) VALUES (
+                            %(id)s, %(tenant_id)s, %(user_key)s,
+                            %(asset_id)s, %(created_at)s
+                        )
+                        """,
+                        target_row,
+                    )
+                    watchlist_report.imported_rows += 1
+                elif checksum(existing) == checksum(target_row):
+                    watchlist_report.skipped_rows += 1
+                else:
+                    raise ValueError(
+                        f"target watchlist entry conflicts for {row['id']}"
+                    )
+            else:
+                watchlist_report.imported_rows += 1
+        except (KeyError, TypeError, ValueError) as error:
+            watchlist_report.conflict_rows += 1
+            report.errors.append(
+                "market.watchlist_entries row "
+                f"{row.get('id')}: {error}"
+            )
+    watchlist_report.target_checksum = checksum(target_watchlist_rows)
+    if target.mode == "apply":
+        target_count = target.count("public", "watchlist_entries")
+        if target_count != len(watchlist_rows):
+            report.errors.append(
+                "market.watchlist_entries target count mismatch: "
+                f"source={len(watchlist_rows)}, target={target_count}"
+            )
+        if watchlist_rows:
+            target.connection.execute(
+                """
+                SELECT setval(
+                    pg_get_serial_sequence(
+                        'public.watchlist_entries',
+                        'id'
+                    ),
+                    (SELECT MAX(id) FROM public.watchlist_entries),
+                    true
+                )
+                """
+            )
+    target.update_progress(
+        source_store=store,
+        source_table="watchlist_entries",
+        status=(
+            "failed"
+            if watchlist_report.conflict_rows
+            else "completed"
+        ),
+        last_source_key=(
+            source_key(watchlist_rows[-1]["id"])
+            if watchlist_rows
+            else None
+        ),
+        source_rows=watchlist_report.source_rows,
+        imported_rows=watchlist_report.imported_rows,
+        skipped_rows=watchlist_report.skipped_rows,
+        conflict_rows=watchlist_report.conflict_rows,
+        source_checksum=watchlist_report.source_checksum,
+        target_checksum=watchlist_report.target_checksum,
     )
 
     candle_rows = source.rows("candles")
