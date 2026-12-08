@@ -900,6 +900,10 @@ async def _run_scan(
     scan_started = time.perf_counter()
     now = datetime.now(timezone.utc)
     scan_audience = audience or _configured_analysis_audience()
+    shared_notifications_allowed = (
+        scan_audience == _configured_analysis_audience()
+        and not _request_authorization.get().strip().startswith("Bearer ")
+    )
     correlation_id = run_id or f"scan:{uuid.uuid4()}"
     service_metrics: dict[str, dict[str, float]] = {}
     _scan_state["last_scan_at"] = now.isoformat()
@@ -1114,7 +1118,11 @@ async def _run_scan(
             )
             action = decision_action if bool(opportunity.get("eligible")) else "ineligible"
 
-            if not deduplicated and _notification_allowed(opportunity):
+            if (
+                shared_notifications_allowed
+                and not deduplicated
+                and _notification_allowed(opportunity)
+            ):
                 notification_key = (
                     f"signal:{ticker}:{result.direction}"
                 )
