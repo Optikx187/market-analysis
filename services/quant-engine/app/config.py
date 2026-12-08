@@ -45,6 +45,7 @@ class Settings(BaseSettings):
     RESEARCH_DATABASE_URL: str = ""
     RESEARCH_TENANT_ID: str = "00000000-0000-7000-8000-000000000001"
     RESEARCH_USER_KEY: str = "default"
+    PORTFOLIO_TENANT_ID: str = "00000000-0000-7000-8000-000000000001"
     BACKTEST_ARTIFACT_DIRECTORY: str = "./artifacts"
     BACKTEST_INLINE_RESULT_MAX_BYTES: int = 262_144
     DEPLOYMENT_PROFILE: str = "single-node"
@@ -122,6 +123,7 @@ class Settings(BaseSettings):
             )
         if not self.RESEARCH_USER_KEY.strip():
             raise ValueError("RESEARCH_USER_KEY must not be empty")
+        UUID(self.PORTFOLIO_TENANT_ID)
         if self.BACKTEST_INLINE_RESULT_MAX_BYTES < 1024:
             raise ValueError(
                 "BACKTEST_INLINE_RESULT_MAX_BYTES must be at least 1024"

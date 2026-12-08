@@ -48,7 +48,7 @@ def test_quant_internal_calls_use_quant_identity(
     assert main._internal_headers() == {
         "X-Service-Identity": "quant-engine",
         "X-Internal-Service-Token": token,
-        "X-Organization-Id": main.settings.RESEARCH_TENANT_ID,
+        "X-Organization-Id": main.settings.PORTFOLIO_TENANT_ID,
         "X-User-Key": main.settings.RESEARCH_USER_KEY,
     }
 
@@ -159,6 +159,33 @@ def test_authenticated_scanner_rejects_missing_bearer(
         main._request_organization.reset(organization_token)
 
     assert error.value.status_code == 401
+
+
+def test_single_operator_scanner_uses_portfolio_workspace(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    organization_id = "00000000-0000-7000-8000-00000000000a"
+    monkeypatch.setattr(main.settings, "AUTH_ENABLED", False)
+    monkeypatch.setattr(
+        main.settings,
+        "PORTFOLIO_TENANT_ID",
+        organization_id,
+    )
+    monkeypatch.setattr(
+        main.settings,
+        "RESEARCH_TENANT_ID",
+        "00000000-0000-7000-8000-00000000000b",
+    )
+    organization_token = main._request_organization.set(organization_id)
+    try:
+        audience = asyncio.run(main._resolve_analysis_audience())
+    finally:
+        main._request_organization.reset(organization_token)
+
+    assert audience == main.AnalysisAudience(
+        tenant_id=organization_id,
+        user_key=main.settings.RESEARCH_USER_KEY,
+    )
 
 
 def test_scanner_results_are_visible_only_to_their_audience() -> None:

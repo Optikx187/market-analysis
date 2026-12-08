@@ -391,7 +391,7 @@ class BacktestRequest(BaseModel):
 
 def _internal_headers() -> dict[str, str]:
     headers = {
-        "X-Organization-Id": settings.RESEARCH_TENANT_ID,
+        "X-Organization-Id": settings.PORTFOLIO_TENANT_ID,
         "X-User-Key": settings.RESEARCH_USER_KEY,
     }
     if (
@@ -423,7 +423,7 @@ def _data_ingestion_headers() -> dict[str, str]:
 
 def _configured_analysis_audience() -> AnalysisAudience:
     return AnalysisAudience(
-        tenant_id=str(uuid.UUID(settings.RESEARCH_TENANT_ID)),
+        tenant_id=str(uuid.UUID(settings.PORTFOLIO_TENANT_ID)),
         user_key=settings.RESEARCH_USER_KEY.strip(),
     )
 
