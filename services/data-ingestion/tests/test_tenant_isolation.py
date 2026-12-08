@@ -119,8 +119,12 @@ def test_watchlists_are_isolated_while_asset_catalog_is_shared(
     assert client.post(
         "/api/assets",
         headers=_headers(ORGANIZATION_B),
-        json=apple,
+        json={**apple, "name": "Untrusted replacement"},
     ).status_code == 200
+    assert client.get(
+        "/api/assets",
+        headers=_headers(ORGANIZATION_B),
+    ).json()[0]["name"] == "Apple"
     assert client.delete(
         "/api/assets/AAPL",
         headers=_headers(ORGANIZATION_A),

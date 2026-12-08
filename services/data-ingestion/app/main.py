@@ -144,8 +144,9 @@ async def _owned_asset(
     *,
     ticker: str,
     context: TenantContext,
+    lock: bool = False,
 ) -> tuple[Asset, WatchlistEntry] | None:
-    result = await db.execute(
+    statement = (
         select(Asset, WatchlistEntry)
         .join(
             WatchlistEntry,
@@ -158,6 +159,9 @@ async def _owned_asset(
             Asset.is_active == True,
         )
     )
+    if lock:
+        statement = statement.with_for_update()
+    result = await db.execute(statement)
     return result.first()
 
 
@@ -402,7 +406,7 @@ async def add_asset(
 ):
     ticker = payload.ticker.strip().upper()
     existing = await db.execute(
-        select(Asset).where(Asset.ticker == ticker),
+        select(Asset).where(Asset.ticker == ticker).with_for_update(),
     )
     asset = existing.scalar_one_or_none()
     needs_refresh = asset is None
@@ -431,7 +435,6 @@ async def add_asset(
             raise HTTPException(400, "Asset already exists")
         needs_refresh = not asset.is_active
         asset.is_active = True
-        asset.name = payload.name.strip()
     db.add(
         WatchlistEntry(
             tenant_id=context.tenant_id,
@@ -611,7 +614,12 @@ async def remove_asset(
     context: TenantContext = Depends(require_watchlist_write),
     db: AsyncSession = Depends(get_db),
 ):
-    owned = await _owned_asset(db, ticker=ticker, context=context)
+    owned = await _owned_asset(
+        db,
+        ticker=ticker,
+        context=context,
+        lock=True,
+    )
     if owned is None:
         raise HTTPException(404, "Asset not found")
     asset, entry = owned
