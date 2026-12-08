@@ -10,6 +10,7 @@ from importer.common import (
     source_key,
     utc_datetime,
 )
+from importer.portfolio import remap_user_key
 from importer.report import ImportReport
 from importer.target import Target
 
@@ -76,6 +77,7 @@ def import_market(
     report: ImportReport,
     *,
     accepted_deferred: set[str],
+    user_map: dict[str, str],
 ) -> None:
     store = "market"
     tables = set(source.tables())
@@ -291,7 +293,11 @@ def import_market(
             target_row = {
                 "id": int(row["id"]),
                 "tenant_id": str(row["tenant_id"]),
-                "user_key": str(row["user_key"]),
+                "user_key": remap_user_key(
+                    target,
+                    row["user_key"],
+                    user_map,
+                ),
                 "asset_id": asset_id,
                 "created_at": row["created_at"],
             }

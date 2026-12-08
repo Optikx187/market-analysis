@@ -494,14 +494,15 @@ def main() -> int:
                 postgres,
                 "import_test",
                 "SELECT string_agg("
-                "w.tenant_id || '|' || w.user_key || '|' || a.ticker, "
+                "w.tenant_id || '|' || u.username || '|' || a.ticker, "
                 "',' ORDER BY a.ticker) "
                 "FROM public.watchlist_entries w "
-                "JOIN public.assets a ON a.id=w.asset_id",
+                "JOIN public.assets a ON a.id=w.asset_id "
+                "JOIN portfolio.users u ON u.id::text=w.user_key",
             ),
             (
-                "00000000-0000-7000-8000-000000000001|default|AAPL,"
-                "00000000-0000-7000-8000-000000000001|default|BTC"
+                "11111111-1111-4111-8111-111111111111|alice|AAPL,"
+                "11111111-1111-4111-8111-111111111111|alice|BTC"
             ),
             "tenant watchlist reconciliation",
         )

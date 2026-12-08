@@ -8,6 +8,7 @@ import sqlite3
 from pathlib import Path
 
 TENANT_ID = "00000000-0000-7000-8000-000000000001"
+OWNER_ORGANIZATION_ID = "11111111-1111-4111-8111-111111111111"
 
 
 def insert(
@@ -80,8 +81,8 @@ def seed_market(root: Path) -> None:
         "price_alerts",
         {
             "id": 1,
-            "tenant_id": TENANT_ID,
-            "user_key": "default",
+            "tenant_id": OWNER_ORGANIZATION_ID,
+            "user_key": "1",
             "ticker": "AAPL",
             "condition": "above",
             "threshold": 120,
@@ -95,8 +96,8 @@ def seed_market(root: Path) -> None:
             "watchlist_entries",
             {
                 "id": entry_id,
-                "tenant_id": TENANT_ID,
-                "user_key": "default",
+                "tenant_id": OWNER_ORGANIZATION_ID,
+                "user_key": "1",
                 "asset_id": asset_id,
                 "created_at": "2026-01-01 12:00:00",
             },
@@ -262,7 +263,7 @@ def portfolio_rows() -> dict[str, list[dict[str, object]]]:
         ],
         "organizations": [
             {
-                "id": "11111111-1111-4111-8111-111111111111",
+                "id": OWNER_ORGANIZATION_ID,
                 "slug": "alice-1",
                 "name": "Alice workspace",
                 "is_active": 1,
@@ -273,7 +274,7 @@ def portfolio_rows() -> dict[str, list[dict[str, object]]]:
         "organization_memberships": [
             {
                 "id": 2,
-                "organization_id": "11111111-1111-4111-8111-111111111111",
+                "organization_id": OWNER_ORGANIZATION_ID,
                 "user_key": "1",
                 "username": "alice",
                 "role": "owner",

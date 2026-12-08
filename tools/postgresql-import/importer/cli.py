@@ -7,7 +7,7 @@ from pathlib import Path
 
 from importer.common import ReadOnlySQLite, canonical_json, checksum
 from importer.market import import_market
-from importer.portfolio import import_portfolio
+from importer.portfolio import import_portfolio, preallocate_mappings
 from importer.report import ImportReport
 from importer.research import import_research
 from importer.target import Target
@@ -159,11 +159,17 @@ def run_import(
             )
             target.finish(status="failed", report=report.as_dict())
             return report
+        preallocate_mappings(
+            sources["portfolio"],
+            target,
+            report,
+        )
         import_market(
             sources["market"],
             target,
             report,
             accepted_deferred=accepted_deferred,
+            user_map=user_map,
         )
         import_research(
             sources["research"],
