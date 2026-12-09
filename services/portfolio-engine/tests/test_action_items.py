@@ -446,10 +446,18 @@ def test_workspace_without_matching_source_does_not_claim_legacy_item(
 
     monkeypatch.setattr(main, "_fetch_upcoming_earnings", no_earnings)
     organization_id = "00000000-0000-7000-8000-00000000000b"
-    client.post(
+    refreshed = client.post(
         "/api/action-items/refresh",
         headers={"X-Organization-Id": organization_id},
+    ).json()
+    assert all(
+        item["id"] != legacy["id"]
+        for item in refreshed["items"]
     )
+    assert client.get(
+        f"/api/action-items/{legacy['id']}",
+        headers={"X-Organization-Id": organization_id},
+    ).status_code == 404
 
     unchanged = client.get(
         f"/api/action-items/{legacy['id']}",

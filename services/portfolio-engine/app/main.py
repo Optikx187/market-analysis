@@ -3026,15 +3026,32 @@ async def _expire_action_snoozes(db: AsyncSession, user_key: str) -> None:
         await db.commit()
 
 
+_WORKSPACE_SCOPED_ACTION_TYPES = {
+    "opportunity",
+    "data_quality",
+    "earnings",
+}
+
+
+def _action_item_visible_in_workspace(
+    source_type: str,
+    source_key: str,
+) -> bool:
+    organization_id = _request_organization.get().strip()
+    return (
+        not organization_id
+        or source_type not in _WORKSPACE_SCOPED_ACTION_TYPES
+        or source_key.startswith(f"organization:{organization_id}:")
+    )
+
+
 async def _refresh_action_items(db: AsyncSession, user_key: str) -> dict[str, int]:
     """Upsert every active source into the durable inbox without creating duplicates."""
     now = _utc_now()
     candidates, evaluated_source_types = await _collect_action_candidates(db)
     organization_id = _request_organization.get().strip()
     workspace_scoped_types = (
-        {"opportunity", "data_quality", "earnings"}
-        if organization_id
-        else set()
+        _WORKSPACE_SCOPED_ACTION_TYPES if organization_id else set()
     )
     workspace_prefix = (
         f"organization:{organization_id}:"
@@ -3206,7 +3223,14 @@ async def _action_items_payload(
     severities = _csv_filter(severity, actions.SEVERITIES, "severity")
     source_types = _csv_filter(source_type, tuple(actions.SOURCE_TYPES), "source_type")
     result = await db.execute(select(ActionItem).where(ActionItem.user_key == user_key))
-    rows = [_action_item_dict(item) for item in result.scalars().all()]
+    rows = [
+        _action_item_dict(item)
+        for item in result.scalars().all()
+        if _action_item_visible_in_workspace(
+            item.source_type,
+            item.source_key,
+        )
+    ]
 
     def keep(row: dict[str, object]) -> bool:
         if statuses and str(row["status"]) not in statuses:
@@ -3297,7 +3321,10 @@ async def _action_item(
         select(ActionItem).where(ActionItem.id == item_id, ActionItem.user_key == user_key)
     )
     item = result.scalar_one_or_none()
-    if item is None:
+    if item is None or not _action_item_visible_in_workspace(
+        item.source_type,
+        item.source_key,
+    ):
         raise HTTPException(404, "Action item not found")
     return item
 
