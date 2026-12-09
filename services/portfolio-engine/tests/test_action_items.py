@@ -402,6 +402,31 @@ def test_workspace_refresh_does_not_clear_another_workspace_snooze(
     ).json()["status"] == "snoozed"
 
 
+def test_first_workspace_refresh_preserves_legacy_item_decisions(env):
+    client = env.client()
+    client.post("/api/action-items/refresh")
+    legacy = _by_key(client.get("/api/action-items").json())[
+        "earnings:AAPL"
+    ]
+    client.post(
+        f"/api/action-items/{legacy['id']}/snooze",
+        json={"minutes": 60},
+    )
+    organization_id = "00000000-0000-7000-8000-00000000000a"
+
+    refreshed = client.post(
+        "/api/action-items/refresh",
+        headers={"X-Organization-Id": organization_id},
+    )
+    migrated = _by_key(refreshed.json())[
+        f"organization:{organization_id}:earnings:AAPL"
+    ]
+
+    assert migrated["id"] == legacy["id"]
+    assert migrated["status"] == "snoozed"
+    assert migrated["snoozed_until"] is not None
+
+
 def test_workspace_refresh_clears_its_own_stale_items(
     env,
     monkeypatch,

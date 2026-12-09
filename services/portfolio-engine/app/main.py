@@ -3055,6 +3055,23 @@ async def _refresh_action_items(db: AsyncSession, user_key: str) -> dict[str, in
         ]
     existing_result = await db.execute(select(ActionItem).where(ActionItem.user_key == user_key))
     existing = {item.source_key: item for item in existing_result.scalars().all()}
+    if workspace_prefix:
+        for source_key, item in list(existing.items()):
+            if (
+                item.source_type not in workspace_scoped_types
+                or source_key.startswith("organization:")
+            ):
+                continue
+            scoped_key = f"{workspace_prefix}{source_key}"
+            if scoped_key in existing:
+                item.source_active = False
+                item.status = actions.STATUS_RESOLVED
+                item.resolved_at = now
+                item.snoozed_until = None
+                continue
+            item.source_key = scoped_key
+            del existing[source_key]
+            existing[scoped_key] = item
     created = 0
     updated = 0
     for candidate in candidates:
