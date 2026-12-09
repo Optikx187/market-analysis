@@ -427,6 +427,37 @@ def test_first_workspace_refresh_preserves_legacy_item_decisions(env):
     assert migrated["snoozed_until"] is not None
 
 
+def test_workspace_without_matching_source_does_not_claim_legacy_item(
+    env,
+    monkeypatch,
+):
+    client = env.client()
+    client.post("/api/action-items/refresh")
+    legacy = _by_key(client.get("/api/action-items").json())[
+        "earnings:AAPL"
+    ]
+    client.post(
+        f"/api/action-items/{legacy['id']}/snooze",
+        json={"minutes": 60},
+    )
+
+    async def no_earnings() -> dict[str, object]:
+        return {"upcoming": []}
+
+    monkeypatch.setattr(main, "_fetch_upcoming_earnings", no_earnings)
+    organization_id = "00000000-0000-7000-8000-00000000000b"
+    client.post(
+        "/api/action-items/refresh",
+        headers={"X-Organization-Id": organization_id},
+    )
+
+    unchanged = client.get(
+        f"/api/action-items/{legacy['id']}",
+    ).json()
+    assert unchanged["source_key"] == "earnings:AAPL"
+    assert unchanged["status"] == "snoozed"
+
+
 def test_workspace_refresh_clears_its_own_stale_items(
     env,
     monkeypatch,

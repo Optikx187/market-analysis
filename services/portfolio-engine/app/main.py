@@ -3055,27 +3055,27 @@ async def _refresh_action_items(db: AsyncSession, user_key: str) -> dict[str, in
         ]
     existing_result = await db.execute(select(ActionItem).where(ActionItem.user_key == user_key))
     existing = {item.source_key: item for item in existing_result.scalars().all()}
-    if workspace_prefix:
-        for source_key, item in list(existing.items()):
-            if (
-                item.source_type not in workspace_scoped_types
-                or source_key.startswith("organization:")
-            ):
-                continue
-            scoped_key = f"{workspace_prefix}{source_key}"
-            if scoped_key in existing:
-                item.source_active = False
-                item.status = actions.STATUS_RESOLVED
-                item.resolved_at = now
-                item.snoozed_until = None
-                continue
-            item.source_key = scoped_key
-            del existing[source_key]
-            existing[scoped_key] = item
     created = 0
     updated = 0
     for candidate in candidates:
         item = existing.get(candidate.source_key)
+        if (
+            item is None
+            and workspace_prefix
+            and candidate.source_type in workspace_scoped_types
+        ):
+            legacy_key = candidate.source_key.removeprefix(
+                workspace_prefix
+            )
+            legacy_item = existing.get(legacy_key)
+            if (
+                legacy_item is not None
+                and legacy_item.source_type == candidate.source_type
+            ):
+                legacy_item.source_key = candidate.source_key
+                del existing[legacy_key]
+                existing[candidate.source_key] = legacy_item
+                item = legacy_item
         if item is None:
             db.add(ActionItem(
                 user_key=user_key,
@@ -3133,10 +3133,6 @@ async def _refresh_action_items(db: AsyncSession, user_key: str) -> dict[str, in
             item.source_type in workspace_scoped_types
             and workspace_prefix
             and not source_key.startswith(workspace_prefix)
-            and (
-                settings.AUTH_ENABLED
-                or source_key.startswith("organization:")
-            )
         )
         if (
             source_key in active_keys
