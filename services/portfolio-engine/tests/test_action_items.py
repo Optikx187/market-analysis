@@ -427,7 +427,7 @@ def test_first_workspace_refresh_preserves_legacy_item_decisions(env):
     assert migrated["snoozed_until"] is not None
 
 
-def test_workspace_without_matching_source_does_not_claim_legacy_item(
+def test_single_operator_workspace_resolves_unmatched_legacy_item(
     env,
     monkeypatch,
 ):
@@ -450,20 +450,35 @@ def test_workspace_without_matching_source_does_not_claim_legacy_item(
         "/api/action-items/refresh",
         headers={"X-Organization-Id": organization_id},
     ).json()
-    assert all(
-        item["id"] != legacy["id"]
+    refreshed_item = next(
+        item
         for item in refreshed["items"]
+        if item["id"] == legacy["id"]
     )
-    assert client.get(
-        f"/api/action-items/{legacy['id']}",
-        headers={"X-Organization-Id": organization_id},
-    ).status_code == 404
+    assert refreshed_item["source_key"] == "earnings:AAPL"
+    assert refreshed_item["status"] == "resolved"
 
     unchanged = client.get(
         f"/api/action-items/{legacy['id']}",
     ).json()
     assert unchanged["source_key"] == "earnings:AAPL"
-    assert unchanged["status"] == "snoozed"
+    assert unchanged["status"] == "resolved"
+
+
+def test_authenticated_workspace_hides_unclaimed_legacy_item(
+    env,
+    monkeypatch,
+):
+    organization_id = "00000000-0000-7000-8000-00000000000b"
+    token = main._request_organization.set(organization_id)
+    monkeypatch.setattr(main.settings, "AUTH_ENABLED", True)
+    try:
+        assert not main._action_item_visible_in_workspace(
+            "earnings",
+            "earnings:AAPL",
+        )
+    finally:
+        main._request_organization.reset(token)
 
 
 def test_workspace_refresh_clears_its_own_stale_items(

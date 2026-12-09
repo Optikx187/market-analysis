@@ -3039,6 +3039,8 @@ def _action_item_visible_in_workspace(
 ) -> bool:
     organization_id = _request_organization.get().strip()
     return (
+        not settings.AUTH_ENABLED
+        or
         not organization_id
         or source_type not in _WORKSPACE_SCOPED_ACTION_TYPES
         or source_key.startswith(f"organization:{organization_id}:")
@@ -3150,6 +3152,10 @@ async def _refresh_action_items(db: AsyncSession, user_key: str) -> dict[str, in
             item.source_type in workspace_scoped_types
             and workspace_prefix
             and not source_key.startswith(workspace_prefix)
+            and (
+                settings.AUTH_ENABLED
+                or source_key.startswith("organization:")
+            )
         )
         if (
             source_key in active_keys
