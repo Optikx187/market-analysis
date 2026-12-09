@@ -238,17 +238,21 @@ def import_scanner_state(
         )
         if result is not None:
             source_audience = result.get("_audience")
-            expected_source_audience = {
-                "tenant_id": str(row["tenant_id"]),
-                "user_key": str(row.get("user_key") or "default"),
-            }
-            if (
-                source_audience is not None
-                and source_audience != expected_source_audience
-            ):
-                raise ValueError(
-                    "scanner result audience does not match its source row"
-                )
+            if source_audience is not None:
+                if (
+                    not isinstance(source_audience, dict)
+                    or source_audience.get("user_key")
+                    != str(row.get("user_key") or "default")
+                ):
+                    raise ValueError(
+                        "scanner result user does not match its source row"
+                    )
+                try:
+                    uuid.UUID(str(source_audience.get("tenant_id")))
+                except (TypeError, ValueError) as error:
+                    raise ValueError(
+                        "scanner result tenant is not a valid UUID"
+                    ) from error
             result["_audience"] = {
                 "tenant_id": target.tenant_id,
                 "user_key": user_key,

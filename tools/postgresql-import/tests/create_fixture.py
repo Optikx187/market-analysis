@@ -204,7 +204,7 @@ def seed_research(root: Path) -> None:
                     "signals_found": 1,
                     "signals": [{"ticker": "AAPL"}],
                     "_audience": {
-                        "tenant_id": TENANT_ID,
+                        "tenant_id": OWNER_ORGANIZATION_ID,
                         "user_key": "1",
                     },
                 }
