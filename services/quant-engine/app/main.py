@@ -761,6 +761,19 @@ def _quality_rejection_reason(quality: DataQualityResponse) -> str:
 async def _require_eligible_data(ticker: str, interval: str = "1d") -> DataQualityResponse:
     try:
         quality = await _fetch_data_quality(ticker, interval)
+    except httpx.HTTPStatusError as error:
+        status_code = error.response.status_code
+        if status_code in {401, 403, 404}:
+            try:
+                detail = str(error.response.json().get("detail"))
+            except (ValueError, AttributeError):
+                detail = f"Data quality access denied for {ticker}"
+            raise HTTPException(status_code, detail) from error
+        logger.error(f"Data quality unavailable for {ticker}: {error}")
+        raise HTTPException(
+            503,
+            f"Data quality unavailable for {ticker}",
+        ) from error
     except Exception as e:
         logger.error(f"Data quality unavailable for {ticker}: {e}")
         raise HTTPException(503, f"Data quality unavailable for {ticker}") from e
