@@ -34,7 +34,15 @@ const SAVED_VIEWS_KEY = "scanner-opportunity-views";
 const money = (value: number) => value.toLocaleString(undefined, { style: "currency", currency: "USD", maximumFractionDigits: 2 });
 const price = (value: number) => value.toLocaleString(undefined, { maximumFractionDigits: 6 });
 
-export default function ScannerPanel({ focus }: { focus?: DeepLinkFocus }) {
+interface ScannerPanelProps {
+  focus?: DeepLinkFocus;
+  permissions: string[];
+}
+
+export default function ScannerPanel({
+  focus,
+  permissions,
+}: ScannerPanelProps) {
   const [status, setStatus] = useState<ScannerStatus | null>(null);
   const [tickerFilter, setTickerFilter] = useState("");
   const [scanning, setScanning] = useState(false);
@@ -48,6 +56,8 @@ export default function ScannerPanel({ focus }: { focus?: DeepLinkFocus }) {
   const [actionBusy, setActionBusy] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editValues, setEditValues] = useState<EditValues | null>(null);
+  const canRunAnalysis = permissions.includes("analysis.run");
+  const canManageSchedules = permissions.includes("operations.execute");
 
   const load = () => fetchScannerStatus().then((next) => {
     setStatus(next);
@@ -87,6 +97,7 @@ export default function ScannerPanel({ focus }: { focus?: DeepLinkFocus }) {
   }, [scanResult, minimumScore, eligibility, direction, tickerFilter]);
 
   const handleScanNow = async () => {
+    if (!canRunAnalysis) return;
     setScanning(true);
     setMsg(null);
     try {
@@ -104,7 +115,7 @@ export default function ScannerPanel({ focus }: { focus?: DeepLinkFocus }) {
   };
 
   const handleScheduleToggle = async (schedule: "equity" | "crypto") => {
-    if (!status) return;
+    if (!status || !canManageSchedules) return;
     try {
       await updateScannerConfig({
         schedule,
@@ -120,6 +131,7 @@ export default function ScannerPanel({ focus }: { focus?: DeepLinkFocus }) {
     schedule: "equity" | "crypto",
     intervalMinutes: number,
   ) => {
+    if (!canManageSchedules) return;
     try {
       await updateScannerConfig({
         schedule,
@@ -143,6 +155,7 @@ export default function ScannerPanel({ focus }: { focus?: DeepLinkFocus }) {
   };
 
   const handleAction = async (opportunity: Opportunity, payload: OpportunityActionPayload) => {
+    if (!canRunAnalysis) return;
     setActionBusy(`${opportunity.id}:${payload.action}`);
     setMsg(null);
     try {
@@ -216,9 +229,11 @@ export default function ScannerPanel({ focus }: { focus?: DeepLinkFocus }) {
           <p className="text-xs text-[var(--muted-foreground)]">Transparent scores, risk-controlled sizing, and complete trade plans</p>
           </div>
         </div>
-        <button onClick={handleScanNow} disabled={scanning} className="rounded bg-[var(--primary)] text-[var(--primary-foreground)] px-3 py-1.5 text-xs font-medium disabled:opacity-50">
-          {scanning ? "Scanning..." : "Scan Now"}
-        </button>
+        {canRunAnalysis && (
+          <button onClick={handleScanNow} disabled={scanning} className="rounded bg-[var(--primary)] text-[var(--primary-foreground)] px-3 py-1.5 text-xs font-medium disabled:opacity-50">
+            {scanning ? "Scanning..." : "Scan Now"}
+          </button>
+        )}
       </div>
 
       {msg && <div className={`mb-3 rounded border p-2 text-xs ${msg.type === "success" ? "border-green-600 bg-green-600/10 text-green-400" : "border-red-600 bg-red-600/10 text-red-400"}`}>{msg.text}</div>}
@@ -234,11 +249,19 @@ export default function ScannerPanel({ focus }: { focus?: DeepLinkFocus }) {
                     <div className="text-xs font-medium capitalize">{schedule} schedule</div>
                     <div className="text-[10px] text-[var(--muted-foreground)]">{configured.calendar}</div>
                   </div>
-                  <button onClick={() => handleScheduleToggle(schedule)} className={`px-2 py-1 text-xs rounded ${configured.enabled ? "bg-green-600 text-white" : "bg-[var(--secondary)] text-[var(--muted-foreground)]"}`}>{configured.enabled ? "Enabled" : "Disabled"}</button>
+                  {canManageSchedules ? (
+                    <button onClick={() => handleScheduleToggle(schedule)} className={`px-2 py-1 text-xs rounded ${configured.enabled ? "bg-green-600 text-white" : "bg-[var(--secondary)] text-[var(--muted-foreground)]"}`}>{configured.enabled ? "Enabled" : "Disabled"}</button>
+                  ) : (
+                    <span className="text-[10px] text-[var(--muted-foreground)]">{configured.enabled ? "Enabled" : "Disabled"}</span>
+                  )}
                 </div>
                 <div className="flex items-center justify-between">
                   <span className="text-[10px] text-[var(--muted-foreground)]">Cadence</span>
-                  <div className="flex gap-1">{[5, 15, 30, 60].map((minutes) => <button key={minutes} onClick={() => handleIntervalChange(schedule, minutes)} className={`px-1.5 py-0.5 text-[10px] rounded ${configured.interval_minutes === minutes ? "bg-[var(--primary)] text-[var(--primary-foreground)]" : "bg-[var(--secondary)]"}`}>{minutes}m</button>)}</div>
+                  {canManageSchedules ? (
+                    <div className="flex gap-1">{[5, 15, 30, 60].map((minutes) => <button key={minutes} onClick={() => handleIntervalChange(schedule, minutes)} className={`px-1.5 py-0.5 text-[10px] rounded ${configured.interval_minutes === minutes ? "bg-[var(--primary)] text-[var(--primary-foreground)]" : "bg-[var(--secondary)]"}`}>{minutes}m</button>)}</div>
+                  ) : (
+                    <span className="text-[10px]">{configured.interval_minutes}m</span>
+                  )}
                 </div>
               </div>
             );
@@ -330,12 +353,14 @@ export default function ScannerPanel({ focus }: { focus?: DeepLinkFocus }) {
                     </div>
                   )}
 
-                  <div className="flex flex-wrap gap-2">
-                    <button onClick={() => handleAction(opportunity, { action: "approve" })} disabled={!opportunity.eligible || actionBusy !== null} className="rounded bg-green-700 px-3 py-1 text-xs text-white disabled:opacity-40">Approve</button>
-                    <button onClick={() => handleAction(opportunity, { action: "reject" })} disabled={actionBusy !== null} className="rounded bg-red-700 px-3 py-1 text-xs text-white disabled:opacity-40">Reject</button>
-                    <button onClick={() => handleAction(opportunity, { action: "snooze", snooze_minutes: 60 })} disabled={actionBusy !== null} className="rounded bg-[var(--secondary)] px-3 py-1 text-xs disabled:opacity-40">Snooze 1h</button>
-                    {plan && <button onClick={() => beginEdit(opportunity)} disabled={actionBusy !== null} className="rounded bg-[var(--secondary)] px-3 py-1 text-xs disabled:opacity-40">Edit Plan</button>}
-                  </div>
+                  {canRunAnalysis && (
+                    <div className="flex flex-wrap gap-2">
+                      <button onClick={() => handleAction(opportunity, { action: "approve" })} disabled={!opportunity.eligible || actionBusy !== null} className="rounded bg-green-700 px-3 py-1 text-xs text-white disabled:opacity-40">Approve</button>
+                      <button onClick={() => handleAction(opportunity, { action: "reject" })} disabled={actionBusy !== null} className="rounded bg-red-700 px-3 py-1 text-xs text-white disabled:opacity-40">Reject</button>
+                      <button onClick={() => handleAction(opportunity, { action: "snooze", snooze_minutes: 60 })} disabled={actionBusy !== null} className="rounded bg-[var(--secondary)] px-3 py-1 text-xs disabled:opacity-40">Snooze 1h</button>
+                      {plan && <button onClick={() => beginEdit(opportunity)} disabled={actionBusy !== null} className="rounded bg-[var(--secondary)] px-3 py-1 text-xs disabled:opacity-40">Edit Plan</button>}
+                    </div>
+                  )}
                 </div>
               )}
             </div>

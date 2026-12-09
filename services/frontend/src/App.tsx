@@ -114,6 +114,9 @@ function App() {
   const [organizations, setOrganizations] = useState<Organization[]>([]);
   const [activeOrganizationId, setActiveOrganizationId] = useState("");
   const [defaultOrganizationId, setDefaultOrganizationId] = useState("");
+  const activeOrganization = organizations.find(
+    (organization) => organization.id === activeOrganizationId,
+  );
 
   const openContext = (item: ActionItem) => {
     const nextTab = deepLinkTab(item.deep_link);
@@ -455,7 +458,12 @@ function App() {
               <TradesPanel focus={focus ?? undefined} onClearFocus={() => setFocus(null)} />
             )}
             {tab === "performance" && <AttributionPanel />}
-            {tab === "scanner" && <ScannerPanel focus={focus ?? undefined} />}
+            {tab === "scanner" && (
+              <ScannerPanel
+                focus={focus ?? undefined}
+                permissions={activeOrganization?.permissions ?? []}
+              />
+            )}
             {tab === "price-alerts" && <PriceAlertsPanel />}
             {tab === "chart" && <HistoricalChart ticker={selectedChartTicker} />}
             {tab === "settings" && (
