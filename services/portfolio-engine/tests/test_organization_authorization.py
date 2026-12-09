@@ -260,12 +260,30 @@ def test_internal_tenant_authorization_uses_authenticated_membership(
         headers=_internal_headers(bob_token),
         json=request,
     )
+    owner_operations = organization_client.post(
+        "/internal/organizations/authorize",
+        headers=_internal_headers(alice_token),
+        json={
+            **request,
+            "permission": "operations.execute",
+        },
+    )
+    viewer_operations = organization_client.post(
+        "/internal/organizations/authorize",
+        headers=_internal_headers(bob_token),
+        json={
+            **request,
+            "permission": "operations.execute",
+        },
+    )
 
     assert allowed.status_code == 200, allowed.text
     assert allowed.json()["organization_id"] == alice_organization["id"]
     assert allowed.json()["permission"] == "watchlist.write"
     assert viewer_read.status_code == 200, viewer_read.text
     assert viewer_write.status_code == 403
+    assert owner_operations.status_code == 200, owner_operations.text
+    assert viewer_operations.status_code == 403
 
 
 def test_invitation_acceptance_and_role_matrix(

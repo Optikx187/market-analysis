@@ -206,6 +206,14 @@ def test_schedule_configuration_is_independent(
     stores = schedule_stores(legacy)
     monkeypatch.setattr(main, "_scanner_store", legacy)
     monkeypatch.setattr(main, "_schedule_stores", stores)
+    resolve_audience = AsyncMock(
+        return_value=main._configured_analysis_audience()
+    )
+    monkeypatch.setattr(
+        main,
+        "_resolve_analysis_audience",
+        resolve_audience,
+    )
 
     response = asyncio.run(
         main.update_scanner_config(
@@ -221,6 +229,7 @@ def test_schedule_configuration_is_independent(
     assert response["schedules"]["crypto"]["interval_minutes"] == 5
     assert response["schedules"]["equity"]["enabled"] is True
     assert response["schedules"]["equity"]["interval_minutes"] == 15
+    resolve_audience.assert_awaited_once_with("operations.execute")
     restarted = schedule_stores(legacy)
     assert restarted["crypto"].get_config()["enabled"] is False
     assert restarted["crypto"].get_config()["interval_minutes"] == 5

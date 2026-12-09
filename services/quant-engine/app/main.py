@@ -428,7 +428,9 @@ def _configured_analysis_audience() -> AnalysisAudience:
     )
 
 
-async def _resolve_analysis_audience() -> AnalysisAudience:
+async def _resolve_analysis_audience(
+    permission: str = "watchlist.read",
+) -> AnalysisAudience:
     configured = _configured_analysis_audience()
     authorization = _request_authorization.get().strip()
     organization = _request_organization.get().strip()
@@ -460,7 +462,7 @@ async def _resolve_analysis_audience() -> AnalysisAudience:
                 },
                 json={
                     "organization_id": organization,
-                    "permission": "watchlist.read",
+                    "permission": permission,
                 },
             )
     except (httpx.HTTPError, RuntimeError) as exc:
@@ -1903,7 +1905,7 @@ async def scan_all(
     ),
 ):
     """Run one durable, lease-owned manual scan."""
-    audience = await _resolve_analysis_audience()
+    audience = await _resolve_analysis_audience("analysis.run")
     store = _scanner_store_for_audience(audience)
     supplied_key = idempotency_key or f"manual:{uuid.uuid4()}"
     key = f"{audience.tenant_id}:{audience.user_key}:{supplied_key}"
@@ -1997,7 +1999,7 @@ async def update_opportunity_action(
     opportunity_id: str,
     request: OpportunityActionRequest,
 ):
-    audience = await _resolve_analysis_audience()
+    audience = await _resolve_analysis_audience("analysis.run")
     store = _scanner_store_for_audience(audience)
     latest_runs: list[dict[str, object]] = []
     if audience == _configured_analysis_audience():
@@ -2088,7 +2090,7 @@ async def update_opportunity_action(
 @app.post("/api/scanner/config")
 async def update_scanner_config(config: ScanConfigUpdate):
     """Update scanner configuration at runtime."""
-    audience = await _resolve_analysis_audience()
+    audience = await _resolve_analysis_audience("operations.execute")
     stores = _get_schedule_stores()
     targets = (
         stores.values()

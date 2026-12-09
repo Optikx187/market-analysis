@@ -3781,6 +3781,8 @@ def _require_internal_service(request: Request) -> Optional[str]:
 
 
 TENANT_RESOURCE_PERMISSIONS = frozenset({
+    "analysis.run",
+    "operations.execute",
     "watchlist.read",
     "watchlist.write",
     "price_alerts.read",
