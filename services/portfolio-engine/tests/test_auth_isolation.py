@@ -92,7 +92,10 @@ def test_auth_boundary_denies_every_non_public_api_route(auth_client: TestClient
 
 def test_public_auth_routes_remain_available(auth_client: TestClient) -> None:
     assert auth_client.get("/health").status_code == 200
-    assert auth_client.get("/api/auth/status").json() == {"auth_enabled": True}
+    assert auth_client.get("/api/auth/status").json() == {
+        "auth_enabled": True,
+        "default_organization_id": settings.PORTFOLIO_TENANT_ID,
+    }
 
     user_id, token = _register(auth_client, "public-route-user")
     login = auth_client.post(

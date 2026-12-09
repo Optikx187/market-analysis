@@ -121,7 +121,7 @@ def test_empty_database_upgrades_to_head_and_repeats_cleanly(
     with sqlite3.connect(database_path) as connection:
         assert connection.execute(
             "SELECT version_num FROM alembic_version"
-        ).fetchone() == ("0004_data",)
+        ).fetchone() == ("0005_data",)
 
 
 def test_existing_database_is_adopted_without_losing_market_data(
@@ -178,8 +178,29 @@ def test_existing_database_is_adopted_without_losing_market_data(
             "FROM price_alerts"
         ).fetchall() == [("BTC", "above", 120.0, 0)]
         assert connection.execute(
+            "SELECT tenant_id, user_key, ticker "
+            "FROM price_alerts"
+        ).fetchall() == [
+            (
+                settings.PORTFOLIO_TENANT_ID,
+                "default",
+                "BTC",
+            )
+        ]
+        assert connection.execute(
+            "SELECT tenant_id, user_key, assets.ticker "
+            "FROM watchlist_entries "
+            "JOIN assets ON assets.id = watchlist_entries.asset_id"
+        ).fetchall() == [
+            (
+                settings.PORTFOLIO_TENANT_ID,
+                "default",
+                "BTC",
+            )
+        ]
+        assert connection.execute(
             "SELECT version_num FROM alembic_version"
-        ).fetchone() == ("0004_data",)
+        ).fetchone() == ("0005_data",)
 
 
 def test_destructive_downgrade_requires_verified_restore(
@@ -194,7 +215,61 @@ def test_destructive_downgrade_requires_verified_restore(
     with sqlite3.connect(database_path) as connection:
         assert connection.execute(
             "SELECT version_num FROM alembic_version"
+        ).fetchone() == ("0005_data",)
+
+
+def test_authenticated_legacy_migration_requires_owner_confirmation(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    database_path = tmp_path / "ambiguous-owner.db"
+    _create_existing_fixture(database_path)
+    _run(database_path, "0004_data")
+    monkeypatch.setattr(settings, "AUTH_ENABLED", True)
+    monkeypatch.setattr(
+        settings,
+        "LEGACY_CONFIG_OWNERSHIP_CONFIRMED",
+        False,
+    )
+
+    with pytest.raises(RuntimeError, match="ownership is ambiguous"):
+        _run(database_path, "head")
+
+    with sqlite3.connect(database_path) as connection:
+        assert connection.execute(
+            "SELECT version_num FROM alembic_version"
         ).fetchone() == ("0004_data",)
+        assert connection.execute(
+            "SELECT name FROM sqlite_master "
+            "WHERE type='table' AND name='watchlist_entries'"
+        ).fetchone() is None
+
+    monkeypatch.setattr(
+        settings,
+        "LEGACY_CONFIG_OWNERSHIP_CONFIRMED",
+        True,
+    )
+    with pytest.raises(RuntimeError, match="requires an explicit owner"):
+        _run(database_path, "head")
+
+    owner_tenant_id = "00000000-0000-7000-8000-00000000000a"
+    owner_user_key = "registered-user-id"
+    monkeypatch.setattr(
+        settings,
+        "LEGACY_CONFIG_OWNER_TENANT_ID",
+        owner_tenant_id,
+    )
+    monkeypatch.setattr(
+        settings,
+        "LEGACY_CONFIG_OWNER_USER_KEY",
+        owner_user_key,
+    )
+    _run(database_path, "head")
+
+    with sqlite3.connect(database_path) as connection:
+        assert connection.execute(
+            "SELECT tenant_id, user_key FROM watchlist_entries"
+        ).fetchall() == [(owner_tenant_id, owner_user_key)]
 
 
 def test_schema_validation_is_read_only_and_fails_closed(

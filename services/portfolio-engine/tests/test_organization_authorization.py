@@ -69,6 +69,13 @@ def _headers(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
 
 
+def _internal_headers(token: str) -> dict[str, str]:
+    return {
+        **_headers(token),
+        "X-Internal-Service-Token": "internal-organization-test-token",
+    }
+
+
 def _organizations(
     client: TestClient,
     token: str,
@@ -193,6 +200,90 @@ def test_cross_organization_access_is_rejected_and_audited(
         "detail": "No active membership with the required role",
         "created_at": audit.json()["events"][0]["created_at"],
     }
+
+
+def test_internal_tenant_authorization_uses_authenticated_membership(
+    organization_client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, alice_token = _register(organization_client, "tenant-alice")
+    _, bob_token = _register(organization_client, "tenant-bob")
+    alice_organization = _organizations(
+        organization_client,
+        alice_token,
+    )[0]
+    monkeypatch.setattr(
+        settings,
+        "INTERNAL_SERVICE_AUTH_MODE",
+        "development-disabled",
+    )
+    monkeypatch.setattr(
+        settings,
+        "INTERNAL_SERVICE_TOKEN",
+        "internal-organization-test-token",
+    )
+    request = {
+        "organization_id": alice_organization["id"],
+        "permission": "watchlist.write",
+    }
+    invitation = organization_client.post(
+        (
+            f"/api/organizations/{alice_organization['id']}"
+            "/invitations"
+        ),
+        headers=_headers(alice_token),
+        json={"username": "tenant-bob", "role": "viewer"},
+    )
+    assert invitation.status_code == 201, invitation.text
+    accepted = organization_client.post(
+        "/api/organizations/invitations/accept",
+        headers=_headers(bob_token),
+        json={"token": invitation.json()["token"]},
+    )
+    assert accepted.status_code == 200, accepted.text
+
+    allowed = organization_client.post(
+        "/internal/organizations/authorize",
+        headers=_internal_headers(alice_token),
+        json=request,
+    )
+    viewer_read = organization_client.post(
+        "/internal/organizations/authorize",
+        headers=_internal_headers(bob_token),
+        json={
+            **request,
+            "permission": "watchlist.read",
+        },
+    )
+    viewer_write = organization_client.post(
+        "/internal/organizations/authorize",
+        headers=_internal_headers(bob_token),
+        json=request,
+    )
+    owner_operations = organization_client.post(
+        "/internal/organizations/authorize",
+        headers=_internal_headers(alice_token),
+        json={
+            **request,
+            "permission": "operations.execute",
+        },
+    )
+    viewer_operations = organization_client.post(
+        "/internal/organizations/authorize",
+        headers=_internal_headers(bob_token),
+        json={
+            **request,
+            "permission": "operations.execute",
+        },
+    )
+
+    assert allowed.status_code == 200, allowed.text
+    assert allowed.json()["organization_id"] == alice_organization["id"]
+    assert allowed.json()["permission"] == "watchlist.write"
+    assert viewer_read.status_code == 200, viewer_read.text
+    assert viewer_write.status_code == 403
+    assert owner_operations.status_code == 200, owner_operations.text
+    assert viewer_operations.status_code == 403
 
 
 def test_invitation_acceptance_and_role_matrix(

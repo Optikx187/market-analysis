@@ -31,7 +31,8 @@ feature-gated PostgreSQL adapters:
 - scanner configuration, runs, results, leases, opportunity actions, and
   notification idempotency receipts are durable;
 - scheduled scans run only in dedicated `quant-scanner-worker` containers;
-- watchlists, market data, and price alerts are shared rather than tenant-scoped;
+- watchlists and price alerts are tenant/user scoped while the global asset
+  catalog and market candles remain shared;
 - there is no durable notification queue or multi-destination routing model;
 - only the frontend/nginx edge is published on the host; backend services stay
   private to the Compose network.
@@ -717,6 +718,8 @@ When enabled:
 - roles are explicit (`owner`, `admin`, `operator`, `analyst`, `viewer`) and
   permissions deny by default;
 - protected portfolio APIs require a bearer token;
+- the active workspace selector scopes watchlists and price alerts, and every
+  data-ingestion request is authorized through the portfolio service;
 - portfolio/trade/order records are scoped to the authenticated user;
 - signing out or closing the tab clears the frontend session.
 
@@ -733,6 +736,21 @@ organization migration is additive; rollback requires restoring the verified
 pre-migration backup so membership and access-audit history are not silently
 discarded. Organization roles are now available, while subscription plans,
 quotas, and tenant-owned notification destinations remain future work.
+
+Existing global watchlists and price alerts require an explicit owner decision
+before an authenticated upgrade:
+
+```dotenv
+LEGACY_CONFIG_OWNER_TENANT_ID=<reviewed organization UUID>
+LEGACY_CONFIG_OWNER_USER_KEY=<reviewed user key>
+LEGACY_CONFIG_OWNERSHIP_CONFIRMED=true
+```
+
+Leave confirmation false until the owner values have been reviewed. The
+migration fails closed when authenticated mode contains ambiguous legacy
+records. In auth-disabled single-operator mode, records are assigned to
+`PORTFOLIO_TENANT_ID` and user `default`. Tenant ownership is not safely
+downgradable; restore the verified pre-migration backup to roll back.
 
 ## Internal service authentication
 
@@ -762,7 +780,9 @@ ports must remain private even in compatibility mode.
 `ALLOWED_ORIGINS` is an explicit comma-separated origin allowlist. Wildcards,
 embedded credentials, paths, query strings, and non-HTTP(S) schemes fail
 closed. See [the internal service authentication contract](docs/architecture/internal-service-auth.md)
-for the caller matrix, rotation, migration, and rollback procedure.
+for the caller matrix, rotation, migration, and rollback procedure. See the
+[tenant-owned configuration contract](docs/architecture/tenant-owned-configuration.md)
+for workspace authorization and legacy watchlist/alert ownership.
 
 ## Credentials and key rotation
 
@@ -1390,7 +1410,7 @@ Before multi-cluster or commercial deployment:
 5. use exact decimal types for financial records;
 6. move scheduler and notification state into durable leased jobs;
 7. add retryable notification delivery and multiple owned destinations;
-8. tenant-scope watchlists, alerts, routes, and quotas;
+8. tenant-scope remaining portfolio preferences, routes, and quotas;
 9. expose only an authenticated edge and harden service-to-service trust;
 10. add path-filtered CI plus deterministic Compose tests;
 11. prove multiple workers locally before cloud deployment;

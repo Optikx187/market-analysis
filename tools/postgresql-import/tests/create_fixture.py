@@ -8,6 +8,7 @@ import sqlite3
 from pathlib import Path
 
 TENANT_ID = "00000000-0000-7000-8000-000000000001"
+OWNER_ORGANIZATION_ID = "11111111-1111-4111-8111-111111111111"
 
 
 def insert(
@@ -80,6 +81,8 @@ def seed_market(root: Path) -> None:
         "price_alerts",
         {
             "id": 1,
+            "tenant_id": OWNER_ORGANIZATION_ID,
+            "user_key": "1",
             "ticker": "AAPL",
             "condition": "above",
             "threshold": 120,
@@ -87,6 +90,18 @@ def seed_market(root: Path) -> None:
             "created_at": "2026-01-01 12:00:00",
         },
     )
+    for entry_id, asset_id in ((1, 1), (2, 2)):
+        insert(
+            connection,
+            "watchlist_entries",
+            {
+                "id": entry_id,
+                "tenant_id": OWNER_ORGANIZATION_ID,
+                "user_key": "1",
+                "asset_id": asset_id,
+                "created_at": "2026-01-01 12:00:00",
+            },
+        )
     connection.commit()
     connection.close()
 
@@ -158,7 +173,7 @@ def seed_research(root: Path) -> None:
         "scanner_configs",
         {
             "tenant_id": TENANT_ID,
-            "user_key": "alice",
+            "user_key": "1",
             "scanner_key": "market-opportunity-scan",
             "enabled": 1,
             "interval_minutes": 30,
@@ -173,7 +188,7 @@ def seed_research(root: Path) -> None:
         {
             "run_id": scanner_run_id,
             "tenant_id": TENANT_ID,
-            "user_key": "alice",
+            "user_key": "1",
             "scanner_key": "market-opportunity-scan",
             "idempotency_key": "scheduled:fixture",
             "trigger_type": "scheduled",
@@ -188,6 +203,10 @@ def seed_research(root: Path) -> None:
                     "scanned": 1,
                     "signals_found": 1,
                     "signals": [{"ticker": "AAPL"}],
+                    "_audience": {
+                        "tenant_id": OWNER_ORGANIZATION_ID,
+                        "user_key": "1",
+                    },
                 }
             ),
             "error": None,
@@ -202,7 +221,7 @@ def seed_research(root: Path) -> None:
         "scanner_opportunity_actions",
         {
             "tenant_id": TENANT_ID,
-            "user_key": "alice",
+            "user_key": "1",
             "opportunity_id": "AAPL:BUY",
             "action": "approve",
             "state_json": json.dumps(
@@ -219,7 +238,7 @@ def seed_research(root: Path) -> None:
         "scanner_notification_receipts",
         {
             "tenant_id": TENANT_ID,
-            "user_key": "alice",
+            "user_key": "1",
             "idempotency_key": "signal:AAPL:BUY:fixture",
             "run_id": scanner_run_id,
             "opportunity_id": "AAPL:BUY",
@@ -248,7 +267,7 @@ def portfolio_rows() -> dict[str, list[dict[str, object]]]:
         ],
         "organizations": [
             {
-                "id": "11111111-1111-4111-8111-111111111111",
+                "id": OWNER_ORGANIZATION_ID,
                 "slug": "alice-1",
                 "name": "Alice workspace",
                 "is_active": 1,
@@ -259,7 +278,7 @@ def portfolio_rows() -> dict[str, list[dict[str, object]]]:
         "organization_memberships": [
             {
                 "id": 2,
-                "organization_id": "11111111-1111-4111-8111-111111111111",
+                "organization_id": OWNER_ORGANIZATION_ID,
                 "user_key": "1",
                 "username": "alice",
                 "role": "owner",

@@ -368,6 +368,144 @@ def test_expired_snooze_returns_to_open(env):
     assert client.get(f"/api/action-items/{item_id}").json()["status"] == "open"
 
 
+def test_workspace_refresh_does_not_clear_another_workspace_snooze(
+    env,
+    monkeypatch,
+):
+    client = env.client()
+    organization_a = "00000000-0000-7000-8000-00000000000a"
+    organization_b = "00000000-0000-7000-8000-00000000000b"
+    client.post(
+        "/api/action-items/refresh",
+        headers={"X-Organization-Id": organization_a},
+    )
+    item_id = _by_key(client.get("/api/action-items").json())[
+        f"organization:{organization_a}:earnings:AAPL"
+    ]["id"]
+    client.post(
+        f"/api/action-items/{item_id}/snooze",
+        json={"minutes": 60},
+    )
+
+    async def no_earnings() -> dict[str, object]:
+        return {"upcoming": []}
+
+    monkeypatch.setattr(main, "_fetch_upcoming_earnings", no_earnings)
+    refreshed = client.post(
+        "/api/action-items/refresh",
+        headers={"X-Organization-Id": organization_b},
+    )
+
+    assert refreshed.status_code == 200
+    assert client.get(
+        f"/api/action-items/{item_id}",
+    ).json()["status"] == "snoozed"
+
+
+def test_first_workspace_refresh_preserves_legacy_item_decisions(env):
+    client = env.client()
+    client.post("/api/action-items/refresh")
+    legacy = _by_key(client.get("/api/action-items").json())[
+        "earnings:AAPL"
+    ]
+    client.post(
+        f"/api/action-items/{legacy['id']}/snooze",
+        json={"minutes": 60},
+    )
+    organization_id = "00000000-0000-7000-8000-00000000000a"
+
+    refreshed = client.post(
+        "/api/action-items/refresh",
+        headers={"X-Organization-Id": organization_id},
+    )
+    migrated = _by_key(refreshed.json())[
+        f"organization:{organization_id}:earnings:AAPL"
+    ]
+
+    assert migrated["id"] == legacy["id"]
+    assert migrated["status"] == "snoozed"
+    assert migrated["snoozed_until"] is not None
+
+
+def test_single_operator_workspace_resolves_unmatched_legacy_item(
+    env,
+    monkeypatch,
+):
+    client = env.client()
+    client.post("/api/action-items/refresh")
+    legacy = _by_key(client.get("/api/action-items").json())[
+        "earnings:AAPL"
+    ]
+    client.post(
+        f"/api/action-items/{legacy['id']}/snooze",
+        json={"minutes": 60},
+    )
+
+    async def no_earnings() -> dict[str, object]:
+        return {"upcoming": []}
+
+    monkeypatch.setattr(main, "_fetch_upcoming_earnings", no_earnings)
+    organization_id = "00000000-0000-7000-8000-00000000000b"
+    refreshed = client.post(
+        "/api/action-items/refresh",
+        headers={"X-Organization-Id": organization_id},
+    ).json()
+    refreshed_item = next(
+        item
+        for item in refreshed["items"]
+        if item["id"] == legacy["id"]
+    )
+    assert refreshed_item["source_key"] == "earnings:AAPL"
+    assert refreshed_item["status"] == "resolved"
+
+    unchanged = client.get(
+        f"/api/action-items/{legacy['id']}",
+    ).json()
+    assert unchanged["source_key"] == "earnings:AAPL"
+    assert unchanged["status"] == "resolved"
+
+
+def test_authenticated_workspace_hides_unclaimed_legacy_item(
+    env,
+    monkeypatch,
+):
+    organization_id = "00000000-0000-7000-8000-00000000000b"
+    token = main._request_organization.set(organization_id)
+    monkeypatch.setattr(main.settings, "AUTH_ENABLED", True)
+    try:
+        assert not main._action_item_visible_in_workspace(
+            "earnings",
+            "earnings:AAPL",
+        )
+    finally:
+        main._request_organization.reset(token)
+
+
+def test_workspace_refresh_clears_its_own_stale_items(
+    env,
+    monkeypatch,
+):
+    client = env.client()
+    organization_id = "00000000-0000-7000-8000-00000000000a"
+    headers = {"X-Organization-Id": organization_id}
+    client.post("/api/action-items/refresh", headers=headers)
+    item_id = _by_key(client.get("/api/action-items").json())[
+        f"organization:{organization_id}:earnings:AAPL"
+    ]["id"]
+
+    async def no_earnings() -> dict[str, object]:
+        return {"upcoming": []}
+
+    monkeypatch.setattr(main, "_fetch_upcoming_earnings", no_earnings)
+    refreshed = client.post("/api/action-items/refresh", headers=headers)
+
+    assert refreshed.status_code == 200
+    assert refreshed.json()["refreshed"]["cleared"] >= 1
+    assert client.get(
+        f"/api/action-items/{item_id}",
+    ).json()["status"] == "resolved"
+
+
 def test_mandatory_items_ignore_ordinary_filters(client):
     client.post("/api/action-items/refresh")
     filtered = client.get("/api/action-items?category=opportunity").json()

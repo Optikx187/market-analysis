@@ -11,6 +11,8 @@ import stat
 import tempfile
 import uuid
 from contextlib import asynccontextmanager
+from contextvars import ContextVar
+from dataclasses import replace
 from decimal import Decimal
 from pathlib import Path
 from typing import Optional
@@ -365,16 +367,32 @@ async def get_or_create_portfolio(db: AsyncSession) -> Portfolio:
 
 
 def _internal_headers() -> dict[str, str]:
+    context_headers = {
+        "X-Organization-Id": settings.PORTFOLIO_TENANT_ID,
+        "X-User-Key": current_user_key() or DEFAULT_USER_KEY,
+    }
     if (
         settings.INTERNAL_SERVICE_AUTH_MODE.strip().lower()
         == "development-disabled"
         and not settings.PORTFOLIO_ENGINE_INTERNAL_TOKEN.strip()
     ):
-        return {}
-    return service_headers(
-        "portfolio-engine",
-        settings.PORTFOLIO_ENGINE_INTERNAL_TOKEN,
-    )
+        headers = context_headers
+    else:
+        headers = {
+            **service_headers(
+                "portfolio-engine",
+                settings.PORTFOLIO_ENGINE_INTERNAL_TOKEN,
+            ),
+            **context_headers,
+        }
+    authorization = _request_authorization.get().strip()
+    organization = _request_organization.get().strip()
+    if authorization.startswith("Bearer "):
+        headers["Authorization"] = authorization
+        headers.pop("X-User-Key", None)
+    if organization:
+        headers["X-Organization-Id"] = organization
+    return headers
 
 
 def _risk_limits() -> RiskLimits:
@@ -642,6 +660,7 @@ app.add_middleware(
     allow_headers=[
         "Authorization",
         "Content-Type",
+        "X-Organization-Id",
         "X-Live-Operator-Token",
         "X-Settings-Operator-Token",
     ],
@@ -659,6 +678,15 @@ PUBLIC_API_PATHS = {
     "/api/auth/status",
 }
 
+_request_authorization: ContextVar[str] = ContextVar(
+    "portfolio_request_authorization",
+    default="",
+)
+_request_organization: ContextVar[str] = ContextVar(
+    "portfolio_request_organization",
+    default="",
+)
+
 
 @app.middleware("http")
 async def enforce_authentication_boundary(request: Request, call_next):
@@ -675,9 +703,17 @@ async def enforce_authentication_boundary(request: Request, call_next):
             return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
 
     token = set_current_user_key(user_key)
+    authorization_token = _request_authorization.set(
+        request.headers.get("Authorization", "")
+    )
+    organization_token = _request_organization.set(
+        request.headers.get("X-Organization-Id", "")
+    )
     try:
         return await call_next(request)
     finally:
+        _request_authorization.reset(authorization_token)
+        _request_organization.reset(organization_token)
         reset_current_user_key(token)
 
 
@@ -2990,16 +3026,75 @@ async def _expire_action_snoozes(db: AsyncSession, user_key: str) -> None:
         await db.commit()
 
 
+_WORKSPACE_SCOPED_ACTION_TYPES = {
+    "opportunity",
+    "data_quality",
+    "earnings",
+}
+
+
+def _action_item_visible_in_workspace(
+    source_type: str,
+    source_key: str,
+) -> bool:
+    organization_id = _request_organization.get().strip()
+    return (
+        not settings.AUTH_ENABLED
+        or
+        not organization_id
+        or source_type not in _WORKSPACE_SCOPED_ACTION_TYPES
+        or source_key.startswith(f"organization:{organization_id}:")
+    )
+
+
 async def _refresh_action_items(db: AsyncSession, user_key: str) -> dict[str, int]:
     """Upsert every active source into the durable inbox without creating duplicates."""
     now = _utc_now()
     candidates, evaluated_source_types = await _collect_action_candidates(db)
+    organization_id = _request_organization.get().strip()
+    workspace_scoped_types = (
+        _WORKSPACE_SCOPED_ACTION_TYPES if organization_id else set()
+    )
+    workspace_prefix = (
+        f"organization:{organization_id}:"
+        if organization_id
+        else ""
+    )
+    if workspace_prefix:
+        candidates = [
+            (
+                replace(
+                    candidate,
+                    source_key=f"{workspace_prefix}{candidate.source_key}",
+                )
+                if candidate.source_type in workspace_scoped_types
+                else candidate
+            )
+            for candidate in candidates
+        ]
     existing_result = await db.execute(select(ActionItem).where(ActionItem.user_key == user_key))
     existing = {item.source_key: item for item in existing_result.scalars().all()}
     created = 0
     updated = 0
     for candidate in candidates:
         item = existing.get(candidate.source_key)
+        if (
+            item is None
+            and workspace_prefix
+            and candidate.source_type in workspace_scoped_types
+        ):
+            legacy_key = candidate.source_key.removeprefix(
+                workspace_prefix
+            )
+            legacy_item = existing.get(legacy_key)
+            if (
+                legacy_item is not None
+                and legacy_item.source_type == candidate.source_type
+            ):
+                legacy_item.source_key = candidate.source_key
+                del existing[legacy_key]
+                existing[candidate.source_key] = legacy_item
+                item = legacy_item
         if item is None:
             db.add(ActionItem(
                 user_key=user_key,
@@ -3053,10 +3148,20 @@ async def _refresh_action_items(db: AsyncSession, user_key: str) -> dict[str, in
     active_keys = {candidate.source_key for candidate in candidates}
     cleared = 0
     for source_key, item in existing.items():
+        belongs_to_other_workspace = (
+            item.source_type in workspace_scoped_types
+            and workspace_prefix
+            and not source_key.startswith(workspace_prefix)
+            and (
+                settings.AUTH_ENABLED
+                or source_key.startswith("organization:")
+            )
+        )
         if (
             source_key in active_keys
             or not item.source_active
             or item.source_type not in evaluated_source_types
+            or belongs_to_other_workspace
         ):
             continue
         item.source_active = False
@@ -3124,7 +3229,14 @@ async def _action_items_payload(
     severities = _csv_filter(severity, actions.SEVERITIES, "severity")
     source_types = _csv_filter(source_type, tuple(actions.SOURCE_TYPES), "source_type")
     result = await db.execute(select(ActionItem).where(ActionItem.user_key == user_key))
-    rows = [_action_item_dict(item) for item in result.scalars().all()]
+    rows = [
+        _action_item_dict(item)
+        for item in result.scalars().all()
+        if _action_item_visible_in_workspace(
+            item.source_type,
+            item.source_key,
+        )
+    ]
 
     def keep(row: dict[str, object]) -> bool:
         if statuses and str(row["status"]) not in statuses:
@@ -3215,7 +3327,10 @@ async def _action_item(
         select(ActionItem).where(ActionItem.id == item_id, ActionItem.user_key == user_key)
     )
     item = result.scalar_one_or_none()
-    if item is None:
+    if item is None or not _action_item_visible_in_workspace(
+        item.source_type,
+        item.source_key,
+    ):
         raise HTTPException(404, "Action item not found")
     return item
 
@@ -3638,7 +3753,11 @@ async def save_credentials(
 def _require_internal_service(request: Request) -> Optional[str]:
     if settings.INTERNAL_SERVICE_AUTH_MODE.strip().lower() == "required":
         identity = request.headers.get("X-Service-Identity", "")
-        if identity not in {"data-ingestion", "notification-gateway"}:
+        if identity not in {
+            "data-ingestion",
+            "notification-gateway",
+            "quant-engine",
+        }:
             raise HTTPException(
                 403,
                 "Caller is not permitted to access provider credentials",
@@ -3661,6 +3780,57 @@ def _require_internal_service(request: Request) -> Optional[str]:
     return None
 
 
+TENANT_RESOURCE_PERMISSIONS = frozenset({
+    "analysis.run",
+    "operations.execute",
+    "watchlist.read",
+    "watchlist.write",
+    "price_alerts.read",
+    "price_alerts.write",
+})
+
+
+class InternalOrganizationAuthorizationRequest(BaseModel):
+    organization_id: str
+    permission: str
+
+
+@app.post("/internal/organizations/authorize")
+async def internal_organization_authorization(
+    payload: InternalOrganizationAuthorizationRequest,
+    request: Request,
+    caller: Optional[str] = Depends(_require_internal_service),
+    db: AsyncSession = Depends(get_db),
+):
+    if caller not in {None, "data-ingestion", "quant-engine"}:
+        raise HTTPException(
+            403,
+            "Caller is not permitted to authorize tenant resources",
+        )
+    if payload.permission not in TENANT_RESOURCE_PERMISSIONS:
+        raise HTTPException(400, "Unsupported tenant resource permission")
+
+    user_key = get_current_user(request) or DEFAULT_USER_KEY
+    organization_id = organizations.parse_organization_id(
+        payload.organization_id
+    )
+    context_token = set_current_user_key(user_key)
+    try:
+        membership = await organizations.require_permission(
+            db,
+            organization_id=organization_id,
+            permission=payload.permission,
+        )
+    finally:
+        reset_current_user_key(context_token)
+    return {
+        "organization_id": str(organization_id),
+        "user_key": user_key,
+        "role": membership.role,
+        "permission": payload.permission,
+    }
+
+
 @app.get("/internal/credentials/{provider}")
 async def internal_provider_credentials(
     provider: str,
@@ -3670,7 +3840,11 @@ async def internal_provider_credentials(
     normalized_provider = provider.strip().lower()
     if (
         caller is not None
-        and normalized_provider not in CREDENTIAL_PROVIDERS_BY_SERVICE[caller]
+        and (
+            caller not in CREDENTIAL_PROVIDERS_BY_SERVICE
+            or normalized_provider
+            not in CREDENTIAL_PROVIDERS_BY_SERVICE[caller]
+        )
     ):
         raise HTTPException(
             403,
@@ -4008,7 +4182,10 @@ async def login(req: LoginRequest, db: AsyncSession = Depends(get_db)):
 @app.get("/api/auth/status")
 async def auth_status():
     """Return whether multi-user auth is enabled."""
-    return {"auth_enabled": settings.AUTH_ENABLED}
+    return {
+        "auth_enabled": settings.AUTH_ENABLED,
+        "default_organization_id": settings.PORTFOLIO_TENANT_ID,
+    }
 
 
 @app.get("/api/auth/session")

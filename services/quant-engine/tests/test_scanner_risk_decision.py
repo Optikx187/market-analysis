@@ -121,6 +121,38 @@ def test_scanner_notifies_with_risk_recommended_size(monkeypatch: pytest.MonkeyP
     assert send_notification.await_args.args[0]["optimal_size_usd"] == 1_000
 
 
+def test_user_scoped_scan_does_not_send_shared_notifications(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _prepare_scan(monkeypatch, "AAPL")
+    monkeypatch.setattr(
+        main,
+        "_process_signal_via_portfolio",
+        AsyncMock(return_value={
+            "approved": True,
+            "reason": "Approved for the private portfolio",
+            "optimal_size_usd": 1_000,
+            "risk_decision": {
+                "action": "approved",
+                "approved": True,
+                "recommended_size_usd": 1_000,
+            },
+        }),
+    )
+    send_notification = AsyncMock(return_value=True)
+    monkeypatch.setattr(main, "_send_notification", send_notification)
+
+    result = asyncio.run(main._run_scan(
+        audience=main.AnalysisAudience(
+            tenant_id="00000000-0000-7000-8000-00000000000a",
+            user_key="alice",
+        ),
+    ))
+
+    assert result["notifications_sent"] == 0
+    send_notification.assert_not_awaited()
+
+
 def test_scanner_exposes_rejection_reason_without_notification(monkeypatch: pytest.MonkeyPatch) -> None:
     _prepare_scan(monkeypatch, "MSFT")
     monkeypatch.setattr(

@@ -1,6 +1,7 @@
 import asyncio
 from unittest.mock import AsyncMock
 
+import httpx
 import pytest
 from fastapi import HTTPException
 
@@ -52,6 +53,37 @@ def test_analyze_rejects_stale_data_before_signal_evaluation(monkeypatch: pytest
     assert exc.value.status_code == 422
     assert "Latest candle is stale" in exc.value.detail
     fetch_candles.assert_not_awaited()
+
+
+def test_analyze_preserves_workspace_asset_not_found(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    request = httpx.Request(
+        "GET",
+        "http://data-ingestion/api/data-quality/BTC",
+    )
+    response = httpx.Response(
+        404,
+        request=request,
+        json={"detail": "Asset not found in this workspace"},
+    )
+    monkeypatch.setattr(
+        main,
+        "_fetch_data_quality",
+        AsyncMock(
+            side_effect=httpx.HTTPStatusError(
+                "not found",
+                request=request,
+                response=response,
+            )
+        ),
+    )
+
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(main._require_eligible_data("BTC"))
+
+    assert error.value.status_code == 404
+    assert error.value.detail == "Asset not found in this workspace"
 
 
 def test_scan_reports_quality_rejections_without_fetching_candles(monkeypatch: pytest.MonkeyPatch) -> None:

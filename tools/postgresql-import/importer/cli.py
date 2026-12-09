@@ -7,18 +7,19 @@ from pathlib import Path
 
 from importer.common import ReadOnlySQLite, canonical_json, checksum
 from importer.market import import_market
-from importer.portfolio import import_portfolio
+from importer.portfolio import import_portfolio, preallocate_mappings
 from importer.report import ImportReport
 from importer.research import import_research
 from importer.target import Target
 
 EXPECTED_REVISIONS = {
-    "market": "0004_data",
+    "market": "0005_data",
     "research": "0005_research",
     "portfolio": "0003_portfolio",
 }
 
 DOMAIN_TABLES = {
+    "public": ("assets", "watchlist_entries"),
     "market_data": ("instruments", "instrument_symbols", "candles"),
     "research": ("backtest_runs", "backtest_artifacts"),
     "portfolio": (
@@ -158,11 +159,17 @@ def run_import(
             )
             target.finish(status="failed", report=report.as_dict())
             return report
+        preallocate_mappings(
+            sources["portfolio"],
+            target,
+            report,
+        )
         import_market(
             sources["market"],
             target,
             report,
             accepted_deferred=accepted_deferred,
+            user_map=user_map,
         )
         import_research(
             sources["research"],

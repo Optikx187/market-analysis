@@ -1,4 +1,5 @@
 import asyncio
+from unittest.mock import AsyncMock
 
 import pytest
 from fastapi import HTTPException
@@ -9,9 +10,12 @@ from app import main
 class FakeScannerStore:
     def __init__(self) -> None:
         self.actions: dict[str, dict[str, object]] = {}
+        self.latest_result: dict[str, object] | None = None
 
-    def latest_completed(self) -> None:
-        return None
+    def latest_completed(self) -> dict[str, object] | None:
+        if self.latest_result is None:
+            return None
+        return {"result": self.latest_result}
 
     def get_action(self, opportunity_id: str) -> dict[str, object] | None:
         return self.actions.get(opportunity_id)
@@ -77,6 +81,75 @@ def test_approve_reject_and_snooze_update_latest_opportunity() -> None:
     ))
     assert rejected["user_decision"] == "rejected"
     assert rejected["snoozed_until"] is None
+
+
+def test_workspace_opportunity_action_uses_its_scanner_store(
+    scanner_store: FakeScannerStore,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    candidate = opportunity()
+    scanner_store.latest_result = {
+        "signals": [{"opportunity": candidate}],
+    }
+    audience = main.AnalysisAudience(
+        tenant_id="00000000-0000-7000-8000-00000000000a",
+        user_key="alice",
+    )
+    monkeypatch.setattr(
+        main,
+        "_resolve_analysis_audience",
+        AsyncMock(return_value=audience),
+    )
+    monkeypatch.setattr(
+        main,
+        "_scanner_store_for_audience",
+        lambda _audience: scanner_store,
+    )
+
+    approved = asyncio.run(main.update_opportunity_action(
+        "AAPL:BUY",
+        main.OpportunityActionRequest(action="approve"),
+    ))
+
+    assert approved["user_decision"] == "approved"
+
+
+def test_opportunity_action_uses_newest_configured_scan(
+    scanner_store: FakeScannerStore,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    older = opportunity(eligible=False)
+    newer = opportunity(eligible=True)
+    monkeypatch.setattr(
+        main,
+        "_latest_scanner_runs",
+        lambda: [
+            (
+                "manual",
+                scanner_store,
+                {
+                    "completed_at": "2030-01-01T00:00:00+00:00",
+                    "result": {"signals": [{"opportunity": older}]},
+                },
+            ),
+            (
+                "equity",
+                scanner_store,
+                {
+                    "completed_at": "2030-01-02T00:00:00+00:00",
+                    "result": {"signals": [{"opportunity": newer}]},
+                },
+            ),
+        ],
+    )
+
+    approved = asyncio.run(main.update_opportunity_action(
+        "AAPL:BUY",
+        main.OpportunityActionRequest(action="approve"),
+    ))
+
+    assert approved["eligible"] is True
+    assert approved["user_decision"] == "approved"
 
 
 def test_edit_recalculates_position_size_and_maximum_loss() -> None:

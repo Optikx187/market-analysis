@@ -22,6 +22,11 @@ interface EditingService {
   fields: { key: string; label: string; type: string; placeholder: string }[];
 }
 
+interface SettingsPanelProps {
+  focus?: DeepLinkFocus;
+  onOrganizationsChanged?: () => Promise<void> | void;
+}
+
 const SERVICES: EditingService[] = [
   {
     name: "Binance",
@@ -95,7 +100,10 @@ const SERVICE_INFO: Record<string, { subtitle: string; help: string }> = {
 
 const isMasked = (value?: string) => Boolean(value && value.includes("•"));
 
-export default function SettingsPanel({ focus }: { focus?: DeepLinkFocus }) {
+export default function SettingsPanel({
+  focus,
+  onOrganizationsChanged,
+}: SettingsPanelProps) {
   const [status, setStatus] = useState<CredentialStatus | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
   const [formData, setFormData] = useState<Record<string, string>>({});
@@ -226,7 +234,7 @@ export default function SettingsPanel({ focus }: { focus?: DeepLinkFocus }) {
         and removed from <code>.env</code> after migration.
       </p>
 
-      <OrganizationPanel />
+      <OrganizationPanel onOrganizationsChanged={onOrganizationsChanged} />
 
       <div className="mb-4 rounded border p-3">
         <div className="text-sm font-medium">Protected settings access</div>

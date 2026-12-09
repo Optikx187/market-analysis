@@ -6,6 +6,7 @@ import {
   createOrganization,
   fetchOrganizationMembers,
   fetchOrganizations,
+  getStoredActiveOrganization,
   inviteOrganizationMember,
   removeOrganizationMembership,
   updateOrganizationMembership,
@@ -18,7 +19,13 @@ import {
 const ROLES: OrganizationRole[] = ["owner", "admin", "operator", "analyst", "viewer"];
 const INVITABLE_ROLES: OrganizationRole[] = ["admin", "operator", "analyst", "viewer"];
 
-export default function OrganizationPanel() {
+interface OrganizationPanelProps {
+  onOrganizationsChanged?: () => Promise<void> | void;
+}
+
+export default function OrganizationPanel({
+  onOrganizationsChanged,
+}: OrganizationPanelProps) {
   const [organizations, setOrganizations] = useState<Organization[]>([]);
   const [selectedId, setSelectedId] = useState("");
   const [members, setMembers] = useState<OrganizationMember[]>([]);
@@ -42,7 +49,12 @@ export default function OrganizationPanel() {
     const rows = await fetchOrganizations();
     setOrganizations(rows);
     setSelectedId((current) => {
-      const candidate = preferredId ?? current;
+      const candidate = (
+        preferredId
+        || current
+        || getStoredActiveOrganization()
+        || ""
+      );
       return rows.some((row) => row.id === candidate) ? candidate : rows[0]?.id ?? "";
     });
   }, []);
@@ -95,7 +107,7 @@ export default function OrganizationPanel() {
         </div>
         {organizations.length > 0 && (
           <label className="text-xs text-[var(--muted-foreground)]">
-            Active workspace
+            Manage workspace
             <select
               className="ml-2 rounded border bg-[var(--input)] px-2 py-1 text-sm text-[var(--foreground)]"
               value={selectedId}
@@ -268,6 +280,7 @@ export default function OrganizationPanel() {
                   const membership = await acceptOrganizationInvitation(acceptToken.trim());
                   setAcceptToken("");
                   await loadOrganizations(membership.organization_id);
+                  await onOrganizationsChanged?.();
                   setMessage({ type: "success", text: "Invitation accepted." });
                 })}
                 type="button"
@@ -297,6 +310,7 @@ export default function OrganizationPanel() {
                   const organization = await createOrganization(workspaceName.trim());
                   setWorkspaceName("");
                   await loadOrganizations(organization.id);
+                  await onOrganizationsChanged?.();
                   setMessage({ type: "success", text: `${organization.name} created.` });
                 })}
                 type="button"
