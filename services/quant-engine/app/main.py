@@ -829,9 +829,13 @@ def _latest_backtest_result(ticker: str) -> dict[str, object] | None:
         return None
 
 
-def _apply_opportunity_state(opportunity: dict[str, object], now: datetime) -> None:
+def _apply_opportunity_state(
+    opportunity: dict[str, object],
+    now: datetime,
+    store: ScannerStore | None = None,
+) -> None:
     opportunity_id = str(opportunity.get("id", ""))
-    state = _get_scanner_store().get_action(opportunity_id)
+    state = (store or _get_scanner_store()).get_action(opportunity_id)
     if state is None:
         return
     decision = str(state.get("user_decision", "pending"))
@@ -1100,7 +1104,7 @@ async def _run_scan(
                 regime_controls=controls,
                 evaluated_at=now,
             ))
-            _apply_opportunity_state(opportunity, now)
+            _apply_opportunity_state(opportunity, now, scanner_store)
             trade_plan_value = opportunity.get("trade_plan")
             trade_plan = trade_plan_value if isinstance(trade_plan_value, dict) else {}
             recommended_size = float(trade_plan.get("position_size_usd", 0.0))
@@ -1956,6 +1960,7 @@ async def scanner_status():
         audience,
     )
     result = status.get("last_scan_result")
+    store = _scanner_store_for_audience(audience)
     signals = result.get("signals") if isinstance(result, dict) else None
     if isinstance(signals, list):
         now = datetime.now(timezone.utc)
@@ -1964,7 +1969,7 @@ async def scanner_status():
                 continue
             opportunity = signal.get("opportunity")
             if isinstance(opportunity, dict):
-                _apply_opportunity_state(opportunity, now)
+                _apply_opportunity_state(opportunity, now, store)
     return status
 
 
@@ -1979,14 +1984,25 @@ async def update_opportunity_action(
     opportunity_id: str,
     request: OpportunityActionRequest,
 ):
-    store = _get_scanner_store()
-    latest_results = [
-        run["result"]
-        for _name, _run_store, run in _latest_scanner_runs()
-        if isinstance(run.get("result"), dict)
-    ]
-    if not latest_results and isinstance(
-        _scan_state.get("last_scan_result"), dict
+    audience = await _resolve_analysis_audience()
+    store = _scanner_store_for_audience(audience)
+    latest_results: list[dict[str, object]] = []
+    latest_manual = store.latest_completed()
+    if (
+        latest_manual is not None
+        and isinstance(latest_manual.get("result"), dict)
+    ):
+        latest_results.append(latest_manual["result"])
+    if audience == _configured_analysis_audience():
+        latest_results.extend(
+            run["result"]
+            for _name, _run_store, run in _latest_scanner_runs()
+            if isinstance(run.get("result"), dict)
+        )
+    if (
+        not latest_results
+        and audience == _configured_analysis_audience()
+        and isinstance(_scan_state.get("last_scan_result"), dict)
     ):
         latest_results = [_scan_state["last_scan_result"]]
     if not latest_results:
