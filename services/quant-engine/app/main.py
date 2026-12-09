@@ -1999,19 +1999,28 @@ async def update_opportunity_action(
 ):
     audience = await _resolve_analysis_audience()
     store = _scanner_store_for_audience(audience)
-    latest_results: list[dict[str, object]] = []
-    latest_manual = store.latest_completed()
-    if (
-        latest_manual is not None
-        and isinstance(latest_manual.get("result"), dict)
-    ):
-        latest_results.append(latest_manual["result"])
+    latest_runs: list[dict[str, object]] = []
     if audience == _configured_analysis_audience():
-        latest_results.extend(
-            run["result"]
+        latest_runs = [
+            run
             for _name, _run_store, run in _latest_scanner_runs()
             if isinstance(run.get("result"), dict)
-        )
+        ]
+    else:
+        latest_manual = store.latest_completed()
+        if latest_manual is not None and isinstance(
+            latest_manual.get("result"), dict
+        ):
+            latest_runs = [latest_manual]
+    latest_runs.sort(
+        key=lambda run: str(run.get("completed_at") or ""),
+        reverse=True,
+    )
+    latest_results = [
+        run["result"]
+        for run in latest_runs
+        if isinstance(run.get("result"), dict)
+    ]
     if (
         not latest_results
         and audience == _configured_analysis_audience()

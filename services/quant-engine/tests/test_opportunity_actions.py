@@ -114,6 +114,44 @@ def test_workspace_opportunity_action_uses_its_scanner_store(
     assert approved["user_decision"] == "approved"
 
 
+def test_opportunity_action_uses_newest_configured_scan(
+    scanner_store: FakeScannerStore,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    older = opportunity(eligible=False)
+    newer = opportunity(eligible=True)
+    monkeypatch.setattr(
+        main,
+        "_latest_scanner_runs",
+        lambda: [
+            (
+                "manual",
+                scanner_store,
+                {
+                    "completed_at": "2030-01-01T00:00:00+00:00",
+                    "result": {"signals": [{"opportunity": older}]},
+                },
+            ),
+            (
+                "equity",
+                scanner_store,
+                {
+                    "completed_at": "2030-01-02T00:00:00+00:00",
+                    "result": {"signals": [{"opportunity": newer}]},
+                },
+            ),
+        ],
+    )
+
+    approved = asyncio.run(main.update_opportunity_action(
+        "AAPL:BUY",
+        main.OpportunityActionRequest(action="approve"),
+    ))
+
+    assert approved["eligible"] is True
+    assert approved["user_decision"] == "approved"
+
+
 def test_edit_recalculates_position_size_and_maximum_loss() -> None:
     candidate = opportunity()
     prepare(candidate)
