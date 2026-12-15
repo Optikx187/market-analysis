@@ -1499,6 +1499,31 @@ async def get_analysis_module_run(run_id: str):
         raise HTTPException(404, "Analysis run not found") from error
 
 
+@app.get("/api/recommendations")
+async def list_recommendations(
+    ticker: str | None = None,
+    horizon: str | None = None,
+    current_only: bool = True,
+):
+    return {
+        "recommendations": _get_analysis_store().list_recommendations(
+            ticker=ticker,
+            horizon=horizon,
+            current_only=current_only,
+        )
+    }
+
+
+@app.get("/api/recommendations/{recommendation_id}")
+async def get_recommendation(recommendation_id: str):
+    try:
+        return _get_analysis_store().get_recommendation(
+            recommendation_id
+        )
+    except (KeyError, ValueError) as error:
+        raise HTTPException(404, "Recommendation not found") from error
+
+
 @app.get("/api/regime/{ticker}")
 async def get_regime(
     ticker: str,

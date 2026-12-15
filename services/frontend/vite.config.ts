@@ -38,6 +38,7 @@ export default defineConfig({
       "/api/earnings": internalProxy(dataIngestionUrl),
       "/api/analyze": internalProxy(quantEngineUrl),
       "/api/analysis": internalProxy(quantEngineUrl),
+      "/api/recommendations": internalProxy(quantEngineUrl),
       "/api/risk-profile": internalProxy(quantEngineUrl),
       "/api/regime": internalProxy(quantEngineUrl),
       "/api/scan-all": internalProxy(quantEngineUrl),

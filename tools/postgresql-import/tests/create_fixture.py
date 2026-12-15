@@ -248,6 +248,137 @@ def seed_research(root: Path) -> None:
             "updated_at": "2026-01-04T14:00:02+00:00",
         },
     )
+    definition = {
+        "module_key": "current-signal-analysis",
+        "module_version": "1.1.0",
+        "display_name": "Multi-Horizon Current Signal Analysis",
+    }
+    definition_json = json.dumps(
+        definition,
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    insert(
+        connection,
+        "analysis_module_definitions",
+        {
+            "module_key": "current-signal-analysis",
+            "module_version": "1.1.0",
+            "definition_json": definition_json,
+            "definition_sha256": hashlib.sha256(
+                definition_json.encode()
+            ).hexdigest(),
+            "created_at": "2026-01-04T15:00:00+00:00",
+        },
+    )
+    insert(
+        connection,
+        "analysis_module_selections",
+        {
+            "tenant_id": TENANT_ID,
+            "user_key": "alice",
+            "module_key": "current-signal-analysis",
+            "module_version": "1.1.0",
+            "enabled": 1,
+            "config_json": "{}",
+            "updated_at": "2026-01-04T15:00:00+00:00",
+        },
+    )
+    analysis_run_id = "33333333-3333-4333-8333-333333333333"
+    insert(
+        connection,
+        "analysis_module_runs",
+        {
+            "run_id": analysis_run_id,
+            "tenant_id": TENANT_ID,
+            "user_key": "alice",
+            "module_key": "current-signal-analysis",
+            "module_version": "1.1.0",
+            "ticker": "AAPL",
+            "asset_type": "stock",
+            "horizon": "swing",
+            "status": "completed",
+            "request_json": json.dumps(
+                {
+                    "ticker": "AAPL",
+                    "asset_type": "stock",
+                    "horizon": "swing",
+                }
+            ),
+            "result_json": json.dumps({"signal": None}),
+            "evidence_json": "[]",
+            "lineage_json": json.dumps(
+                {"frames": [{"interval": "1d", "row_count": 360}]}
+            ),
+            "normalized_event_json": json.dumps(
+                {
+                    "event_type": "analysis.recommendation.v1",
+                    "module_version": "1.1.0",
+                }
+            ),
+            "error": None,
+            "started_at": "2026-01-04T15:00:00+00:00",
+            "completed_at": "2026-01-04T15:00:01+00:00",
+            "expires_at": "2026-01-07T15:00:00+00:00",
+        },
+    )
+    recommendation_id = "44444444-4444-4444-8444-444444444444"
+    recommendation = {
+        "recommendation_id": recommendation_id,
+        "run_id": analysis_run_id,
+        "schema_version": "1.0.0",
+        "audience": {
+            "tenant_id": TENANT_ID,
+            "user_key": "alice",
+        },
+        "module_key": "current-signal-analysis",
+        "module_version": "1.1.0",
+        "strategy_version": "ema-rsi-atr-v1",
+        "ticker": "AAPL",
+        "asset_type": "stock",
+        "horizon": "swing",
+        "action": "HOLD",
+        "generated_at": "2026-01-04T15:00:00+00:00",
+        "expires_at": "2026-01-07T15:00:00+00:00",
+        "delivery_state": "not-routed",
+        "calibrated_evidence": {
+            "status": "not-evaluated",
+            "sample_size": 0,
+        },
+        "evidence": [],
+        "lineage": {
+            "frames": [{"interval": "1d", "row_count": 360}]
+        },
+    }
+    recommendation_json = json.dumps(
+        recommendation,
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    insert(
+        connection,
+        "recommendation_records",
+        {
+            "recommendation_id": recommendation_id,
+            "run_id": analysis_run_id,
+            "tenant_id": TENANT_ID,
+            "user_key": "alice",
+            "module_key": "current-signal-analysis",
+            "module_version": "1.1.0",
+            "strategy_version": "ema-rsi-atr-v1",
+            "ticker": "AAPL",
+            "asset_type": "stock",
+            "horizon": "swing",
+            "action": "HOLD",
+            "generated_at": "2026-01-04T15:00:00+00:00",
+            "expires_at": "2026-01-07T15:00:00+00:00",
+            "record_json": recommendation_json,
+            "record_sha256": hashlib.sha256(
+                recommendation_json.encode()
+            ).hexdigest(),
+            "created_at": "2026-01-04T15:00:01+00:00",
+        },
+    )
     connection.commit()
     connection.close()
 

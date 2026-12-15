@@ -1,4 +1,4 @@
-FROM python:3.12-alpine3.22
+FROM python:3.12-alpine3.20
 
 RUN apk add --no-cache postgresql16-client
 

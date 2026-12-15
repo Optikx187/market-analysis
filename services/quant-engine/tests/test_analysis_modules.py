@@ -114,6 +114,7 @@ def test_registry_accepts_future_module_without_mutating_current_module() -> Non
     assert registry.get("future-volatility-preview").definition.enabled_by_default is False
     assert [definition.module_key for definition in registry.definitions()] == [
         "current-signal-analysis",
+        "current-signal-analysis",
         "future-volatility-preview",
     ]
 
@@ -396,7 +397,8 @@ def test_module_api_persists_valid_result_and_fails_closed_on_stale_data(
     assert persisted["ticker"] == "AAPL"
     assert persisted["status"] == "completed"
     assert persisted["normalized_event"]["research_only"] is True
-    assert persisted["normalized_event"]["module_version"] == "1.0.0"
+    assert persisted["normalized_event"]["module_version"] == "1.1.0"
+    assert persisted["recommendation_record"]["schema_version"] == "1.0.0"
     assert (
         registry.get("current-signal-analysis")
         .definition.requirements[0]
