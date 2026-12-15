@@ -70,6 +70,12 @@ and worker restarts.
 The additive `0005_research` migration makes analysis definitions/versioned
 schemas, user selections, normalized research events, evidence, lineage, and
 expiry durable without coupling modules to notification or execution code.
+The additive `0006_research` migration stores immutable multi-horizon
+recommendation records with audience, strategy/module/data lineage, expiry,
+trade-plan assumptions, rationale, and delivery state. Current records are a
+query-time projection: a newer record supersedes an older record for the same
+module, asset, and horizon, while expiry prevents stale records from being
+presented as current. PostgreSQL and SQLite use the same contract.
 
 The operations implementation is `tools/postgresql-operations/`, exposed
 through the `manage postgres-*` commands. It provides extension-free logical

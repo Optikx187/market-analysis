@@ -18,6 +18,7 @@ from app.analysis_modules import (
     AnalysisModuleRegistry,
     AnalysisModuleResult,
     AnalysisRunRequest,
+    RecommendationRecord,
 )
 from app.backtest_store import uuid7
 from app.config import settings
@@ -71,6 +72,7 @@ class AnalysisStore:
         self.definition_table = f"{prefix}analysis_module_definitions"
         self.selection_table = f"{prefix}analysis_module_selections"
         self.run_table = f"{prefix}analysis_module_runs"
+        self.recommendation_table = f"{prefix}recommendation_records"
         validate_schema(self.database_url)
 
     @staticmethod
@@ -390,7 +392,109 @@ class AnalysisStore:
                 ),
                 values,
             )
+            if result.recommendation is not None:
+                self._insert_recommendation(
+                    connection,
+                    run_id=run_id,
+                    definition=definition,
+                    request=request,
+                    result=result,
+                    created_at=completed_at,
+                )
         return self.get_run(run_id)
+
+    def _insert_recommendation(
+        self,
+        connection: Any,
+        *,
+        run_id: str,
+        definition: AnalysisModuleDefinition,
+        request: AnalysisRunRequest,
+        result: AnalysisModuleResult,
+        created_at: datetime,
+    ) -> None:
+        draft = result.recommendation
+        if draft is None:
+            return
+        recommendation_id = str(uuid7())
+        record = RecommendationRecord(
+            **draft.model_dump(),
+            recommendation_id=recommendation_id,
+            run_id=run_id,
+            audience={
+                "tenant_id": self.tenant_id,
+                "user_key": self.user_key,
+            },
+            module_key=definition.module_key,
+            module_version=definition.module_version,
+            ticker=request.ticker,
+            asset_type=request.asset_type,
+            horizon=request.horizon,
+            evidence=result.evidence,
+            lineage=result.lineage,
+        ).model_dump(mode="json")
+        serialized = _json(record)
+        values = {
+            "recommendation_id": recommendation_id,
+            "run_id": run_id,
+            "tenant_id": self.tenant_id,
+            "user_key": self.user_key,
+            "module_key": definition.module_key,
+            "module_version": definition.module_version,
+            "strategy_version": draft.strategy_version,
+            "ticker": request.ticker,
+            "asset_type": request.asset_type,
+            "horizon": request.horizon,
+            "action": draft.action,
+            "generated_at": (
+                draft.generated_at
+                if self.postgresql
+                else draft.generated_at.isoformat()
+            ),
+            "expires_at": (
+                draft.expires_at
+                if self.postgresql
+                else draft.expires_at.isoformat()
+            ),
+            "record_json": serialized,
+            "record_sha256": hashlib.sha256(
+                serialized.encode()
+            ).hexdigest(),
+            "created_at": (
+                created_at
+                if self.postgresql
+                else created_at.isoformat()
+            ),
+        }
+        identifier = (
+            "CAST(:recommendation_id AS UUID)"
+            if self.postgresql
+            else ":recommendation_id"
+        )
+        run_identifier = (
+            "CAST(:run_id AS UUID)" if self.postgresql else ":run_id"
+        )
+        connection.execute(
+            text(
+                f"""
+                INSERT INTO {self.recommendation_table} (
+                    recommendation_id, run_id, tenant_id, user_key,
+                    module_key, module_version, strategy_version,
+                    ticker, asset_type, horizon, action, generated_at,
+                    expires_at, record_json, record_sha256, created_at
+                ) VALUES (
+                    {identifier}, {run_identifier}, {self._tenant()},
+                    :user_key, :module_key, :module_version,
+                    :strategy_version, :ticker, :asset_type, :horizon,
+                    :action, {self._time("generated_at")},
+                    {self._time("expires_at")},
+                    {self._json_cast("record_json")}, :record_sha256,
+                    {self._time("created_at")}
+                )
+                """
+            ),
+            values,
+        )
 
     def get_run(self, run_id: str) -> dict[str, object]:
         try:
@@ -432,4 +536,244 @@ class AnalysisStore:
         payload["tenant_id"] = str(payload["tenant_id"])
         for key in ("started_at", "completed_at", "expires_at"):
             payload[key] = str(payload[key])
+        try:
+            payload["recommendation_record"] = (
+                self.get_recommendation_for_run(run_id)
+            )
+        except KeyError:
+            pass
         return payload
+
+    def get_recommendation(
+        self,
+        recommendation_id: str,
+        *,
+        now: datetime | None = None,
+    ) -> dict[str, object]:
+        try:
+            normalized_id = str(UUID(recommendation_id))
+        except (TypeError, ValueError) as error:
+            raise KeyError(recommendation_id) from error
+        identifier = (
+            "CAST(:recommendation_id AS UUID)"
+            if self.postgresql
+            else ":recommendation_id"
+        )
+        with self.engine.connect() as connection:
+            row = connection.execute(
+                text(
+                    f"""
+                    SELECT record_json, record_sha256
+                    FROM {self.recommendation_table}
+                    WHERE recommendation_id = {identifier}
+                      AND tenant_id = {self._tenant()}
+                      AND user_key = :user_key
+                    """
+                ),
+                {
+                    "recommendation_id": normalized_id,
+                    "tenant_id": self.tenant_id,
+                    "user_key": self.user_key,
+                },
+            ).mappings().one_or_none()
+        if row is None:
+            raise KeyError(recommendation_id)
+        record = _decoded(row["record_json"])
+        if not isinstance(record, dict):
+            raise ValueError("Recommendation record is invalid")
+        digest = str(row["record_sha256"])
+        if hashlib.sha256(_json(record).encode()).hexdigest() != digest:
+            raise ValueError("Recommendation record digest mismatch")
+        return self._decorate_recommendations(
+            [
+                {
+                    **record,
+                    "record_sha256": digest,
+                }
+            ],
+            now=now,
+            include_related=True,
+        )[0]
+
+    def get_recommendation_for_run(
+        self,
+        run_id: str,
+        *,
+        now: datetime | None = None,
+    ) -> dict[str, object]:
+        try:
+            normalized_run_id = str(UUID(run_id))
+        except (TypeError, ValueError) as error:
+            raise KeyError(run_id) from error
+        run_identifier = (
+            "CAST(:run_id AS UUID)" if self.postgresql else ":run_id"
+        )
+        with self.engine.connect() as connection:
+            recommendation_id = connection.execute(
+                text(
+                    f"""
+                    SELECT recommendation_id
+                    FROM {self.recommendation_table}
+                    WHERE run_id = {run_identifier}
+                      AND tenant_id = {self._tenant()}
+                      AND user_key = :user_key
+                    """
+                ),
+                {
+                    "run_id": normalized_run_id,
+                    "tenant_id": self.tenant_id,
+                    "user_key": self.user_key,
+                },
+            ).scalar_one_or_none()
+        if recommendation_id is None:
+            raise KeyError(run_id)
+        return self.get_recommendation(
+            str(recommendation_id),
+            now=now,
+        )
+
+    def list_recommendations(
+        self,
+        *,
+        ticker: str | None = None,
+        horizon: str | None = None,
+        current_only: bool = False,
+        now: datetime | None = None,
+    ) -> list[dict[str, object]]:
+        predicates = [
+            f"tenant_id = {self._tenant()}",
+            "user_key = :user_key",
+        ]
+        values: dict[str, object] = {
+            "tenant_id": self.tenant_id,
+            "user_key": self.user_key,
+        }
+        if ticker is not None:
+            predicates.append("ticker = :ticker")
+            values["ticker"] = ticker.strip().upper()
+        if horizon is not None:
+            normalized_horizon = horizon.strip().lower()
+            if normalized_horizon in {"short-term", "swing"}:
+                predicates.append(
+                    "horizon IN (:horizon, :related_horizon)"
+                )
+                values["related_horizon"] = (
+                    "swing"
+                    if normalized_horizon == "short-term"
+                    else "short-term"
+                )
+            else:
+                predicates.append("horizon = :horizon")
+            values["horizon"] = normalized_horizon
+        with self.engine.connect() as connection:
+            rows = connection.execute(
+                text(
+                    f"""
+                    SELECT record_json, record_sha256
+                    FROM {self.recommendation_table}
+                    WHERE {" AND ".join(predicates)}
+                    ORDER BY generated_at DESC, recommendation_id DESC
+                    """
+                ),
+                values,
+            ).mappings().all()
+        records = []
+        for row in rows:
+            record = _decoded(row["record_json"])
+            if not isinstance(record, dict):
+                raise ValueError("Recommendation record is invalid")
+            digest = str(row["record_sha256"])
+            if hashlib.sha256(_json(record).encode()).hexdigest() != digest:
+                raise ValueError("Recommendation record digest mismatch")
+            records.append({**record, "record_sha256": digest})
+        decorated = self._decorate_recommendations(records, now=now)
+        if current_only:
+            return [
+                record
+                for record in decorated
+                if record["lifecycle_status"] == "current"
+            ]
+        return decorated
+
+    def _decorate_recommendations(
+        self,
+        records: list[dict[str, object]],
+        *,
+        now: datetime | None,
+        include_related: bool = False,
+    ) -> list[dict[str, object]]:
+        current = now or datetime.now(timezone.utc)
+        if include_related and records:
+            selected = records[0]
+            related = self.list_recommendations(
+                ticker=str(selected["ticker"]),
+                horizon=str(selected["horizon"]),
+                now=current,
+            )
+            match = next(
+                (
+                    record
+                    for record in related
+                    if record["recommendation_id"]
+                    == selected["recommendation_id"]
+                ),
+                None,
+            )
+            if match is None:
+                raise KeyError(str(selected["recommendation_id"]))
+            return [match]
+        latest_by_key: dict[tuple[str, str, str, str], str] = {}
+        for record in records:
+            key = (
+                str(record["module_key"]),
+                str(record["ticker"]),
+                str(record["asset_type"]),
+                _lifecycle_horizon(record["horizon"]),
+            )
+            latest_by_key.setdefault(
+                key,
+                str(record["recommendation_id"]),
+            )
+        decorated = []
+        for record in records:
+            key = (
+                str(record["module_key"]),
+                str(record["ticker"]),
+                str(record["asset_type"]),
+                _lifecycle_horizon(record["horizon"]),
+            )
+            latest_id = latest_by_key[key]
+            expires_at = _as_datetime(record["expires_at"])
+            recommendation_id = str(record["recommendation_id"])
+            if recommendation_id != latest_id:
+                lifecycle_status = "superseded"
+                superseded_by = latest_id
+            elif expires_at <= current:
+                lifecycle_status = "expired"
+                superseded_by = None
+            else:
+                lifecycle_status = "current"
+                superseded_by = None
+            decorated.append(
+                {
+                    **record,
+                    "lifecycle_status": lifecycle_status,
+                    "superseded_by": superseded_by,
+                }
+            )
+        return decorated
+
+
+def _lifecycle_horizon(value: object) -> str:
+    horizon = str(value)
+    return "swing" if horizon == "short-term" else horizon
+
+
+def _as_datetime(value: object) -> datetime:
+    if isinstance(value, datetime):
+        result = value
+    else:
+        result = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    if result.tzinfo is None:
+        return result.replace(tzinfo=timezone.utc)
+    return result.astimezone(timezone.utc)

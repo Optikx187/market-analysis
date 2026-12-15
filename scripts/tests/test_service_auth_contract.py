@@ -131,6 +131,8 @@ class ServiceAuthContractTest(unittest.TestCase):
             '"X-Internal-Service-Token": edgeToken',
             vite,
         )
+        self.assertIn("recommendations", nginx)
+        self.assertIn('"/api/recommendations"', vite)
         self.assertIn('${EDGE_INTERNAL_TOKEN:-}', entrypoint)
         self.assertIn("EDGE_INTERNAL_PRIMARY_TOKEN", entrypoint)
 

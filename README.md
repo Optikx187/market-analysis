@@ -498,11 +498,20 @@ The quant engine exposes a local, versioned analysis registry:
   executes the selected version, and persists research evidence, lineage,
   expiry, and a versioned recommendation envelope;
 - `GET /api/analysis/runs/{run_id}` retrieves the immutable result.
+- `GET /api/recommendations` returns current records by default and supports
+  ticker/horizon filters or full immutable history;
+- `GET /api/recommendations/{recommendation_id}` returns one record with its
+  computed current, expired, or superseded lifecycle state.
 
 `current-signal-analysis@1.0.0` wraps the existing EMA/RSI/ATR and regime math;
-parity tests prevent silent financial changes. Analysis modules do not import
-notification or broker code. Their normalized events are research-only until
-separate portfolio risk and execution gates approve an action.
+`1.1.0` preserves that math while adding distinct stock/crypto assumptions for
+intraday, swing, and long-term recommendation records. Each record includes
+module/strategy/data versions, audience, expiry, entry/stop/target/time-stop,
+invalidation, evidence, regime, portfolio impact, rationale, and an unrouted
+delivery state. Parity tests prevent silent financial changes. Analysis
+modules do not import notification or broker code. Their normalized events
+are research-only until separate portfolio risk and execution gates approve
+an action.
 
 The shared
 [versioned event contract](docs/architecture/events/README.md) defines
@@ -902,7 +911,7 @@ Use these pages for current request and response schemas.
 Major API groups:
 
 - `/api/assets`, `/api/candles`, `/api/candles/{ticker}/lineage`, `/api/data-quality`, `/api/quotes`, `/api/price-alerts`, `/api/earnings`;
-- `/api/analyze`, `/api/analysis/modules`, `/api/analysis/runs`, `/api/regime`, `/api/scan-all`, `/api/scanner`, `/api/opportunities`, `/api/backtest`;
+- `/api/analyze`, `/api/analysis/modules`, `/api/analysis/runs`, `/api/recommendations`, `/api/regime`, `/api/scan-all`, `/api/scanner`, `/api/opportunities`, `/api/backtest`;
 - `/api/portfolio`, `/api/trades`, `/api/attribution`, `/api/paper-orders`, `/api/action-items`, `/api/dashboard-preferences`;
 - `/api/auth`, `/api/settings`, `/api/live-trading`, `/api/live-orders`;
 - `/api/notify`.
@@ -1381,9 +1390,9 @@ Larger results are written atomically under `BACKTEST_ARTIFACT_DIRECTORY` and
 referenced by URI, SHA-256, media type, and byte size. API reads verify the
 artifact size and checksum before returning the original compatible result.
 Eligible evidence defaults to seven-year retention; non-actionable ad-hoc
-research defaults to two years; current automated deletion remains
-conservatively limited to eligible candle intervals until recommendation
-evidence relationships and downsampling are implemented.
+research defaults to two years. Immutable recommendation records are preserved
+outside current automated deletion paths; bounded deletion remains limited to
+eligible candle intervals.
 
 ## Production-readiness roadmap
 
