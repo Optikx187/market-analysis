@@ -9,6 +9,7 @@ from pathlib import Path
 
 TENANT_ID = "00000000-0000-7000-8000-000000000001"
 OWNER_ORGANIZATION_ID = "11111111-1111-4111-8111-111111111111"
+SECOND_ORGANIZATION_ID = "22222222-2222-4222-8222-222222222222"
 
 
 def insert(
@@ -286,6 +287,25 @@ def seed_research(root: Path) -> None:
             "updated_at": "2026-01-04T15:00:00+00:00",
         },
     )
+    insert(
+        connection,
+        "analysis_module_selections",
+        {
+            "tenant_id": SECOND_ORGANIZATION_ID,
+            "user_key": "alice",
+            "module_key": "current-signal-analysis",
+            "module_version": "1.1.0",
+            "enabled": 1,
+            "config_json": json.dumps(
+                {"thresholds": {"minimum_score": 75}},
+                sort_keys=True,
+                separators=(",", ":"),
+            ),
+            "selection_revision": 2,
+            "next_run_at": None,
+            "updated_at": "2026-01-04T15:00:00+00:00",
+        },
+    )
     subscription_job_id = "32323232-3232-4232-8232-323232323232"
     subscription_context = {
         "tenant_id": TENANT_ID,
@@ -325,6 +345,43 @@ def seed_research(root: Path) -> None:
             "context_sha256": hashlib.sha256(
                 json.dumps(
                     subscription_context,
+                    sort_keys=True,
+                    separators=(",", ":"),
+                ).encode()
+            ).hexdigest(),
+            "created_at": "2026-01-04T15:00:00+00:00",
+        },
+    )
+    second_subscription_job_id = "42424242-4242-4242-8242-424242424242"
+    second_subscription_context = {
+        **subscription_context,
+        "tenant_id": SECOND_ORGANIZATION_ID,
+        "selection_revision": 2,
+        "subscription": {
+            **subscription_context["subscription"],
+            "thresholds": {"minimum_score": 75},
+        },
+    }
+    insert(
+        connection,
+        "analysis_subscription_jobs",
+        {
+            "job_id": second_subscription_job_id,
+            "idempotency_key": "fixture-analysis-subscription-job-second",
+            "tenant_id": SECOND_ORGANIZATION_ID,
+            "user_key": "alice",
+            "module_key": "current-signal-analysis",
+            "module_version": "1.1.0",
+            "selection_revision": 2,
+            "scheduled_for": "2026-01-04T15:00:00+00:00",
+            "context_json": json.dumps(
+                second_subscription_context,
+                sort_keys=True,
+                separators=(",", ":"),
+            ),
+            "context_sha256": hashlib.sha256(
+                json.dumps(
+                    second_subscription_context,
                     sort_keys=True,
                     separators=(",", ":"),
                 ).encode()
@@ -452,7 +509,15 @@ def portfolio_rows() -> dict[str, list[dict[str, object]]]:
                 "is_active": 1,
                 "created_by_user_key": "1",
                 "created_at": "2026-01-01 10:00:00",
-            }
+            },
+            {
+                "id": SECOND_ORGANIZATION_ID,
+                "slug": "alice-2",
+                "name": "Alice second workspace",
+                "is_active": 1,
+                "created_by_user_key": "1",
+                "created_at": "2026-01-01 10:00:00",
+            },
         ],
         "organization_memberships": [
             {
@@ -464,7 +529,17 @@ def portfolio_rows() -> dict[str, list[dict[str, object]]]:
                 "is_active": 1,
                 "invited_by_user_key": None,
                 "joined_at": "2026-01-01 10:00:00",
-            }
+            },
+            {
+                "id": 3,
+                "organization_id": SECOND_ORGANIZATION_ID,
+                "user_key": "1",
+                "username": "alice",
+                "role": "viewer",
+                "is_active": 1,
+                "invited_by_user_key": None,
+                "joined_at": "2026-01-01 10:00:00",
+            },
         ],
         "credential_secrets": [
             {

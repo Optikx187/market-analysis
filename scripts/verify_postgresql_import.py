@@ -617,26 +617,34 @@ def main() -> int:
             psql(
                 postgres,
                 "import_test",
-                "SELECT selection_revision || '|' || "
-                "(next_run_at IS NULL) "
+                "SELECT string_agg("
+                "tenant_id::text || '|' || selection_revision || '|' || "
+                "(next_run_at IS NULL), ',' ORDER BY tenant_id) "
                 "FROM research.analysis_module_selections",
             ),
-            "1|true",
+            (
+                "00000000-0000-7000-8000-000000000001|1|true,"
+                "22222222-2222-4222-8222-222222222222|2|true"
+            ),
             "analysis subscription selection reconciliation",
         )
         assert_equal(
             psql(
                 postgres,
                 "import_test",
-                "SELECT user_key || '|' || "
+                "SELECT string_agg(user_key || '|' || "
                 "(context_json->>'user_key') || '|' || "
                 "tenant_id::text || '|' || "
                 "(context_json->>'tenant_id') || '|' || "
-                "(context_json->>'module_version') "
+                "(context_json->>'module_version'), ',' ORDER BY tenant_id) "
                 "FROM research.analysis_subscription_jobs",
             ),
-            "alice|alice|00000000-0000-7000-8000-000000000001|"
-            "00000000-0000-7000-8000-000000000001|1.1.0",
+            (
+                "alice|alice|00000000-0000-7000-8000-000000000001|"
+                "00000000-0000-7000-8000-000000000001|1.1.0,"
+                "alice|alice|22222222-2222-4222-8222-222222222222|"
+                "22222222-2222-4222-8222-222222222222|1.1.0"
+            ),
             "analysis subscription job reconciliation",
         )
         assert_equal(

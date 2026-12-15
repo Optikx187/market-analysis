@@ -61,6 +61,18 @@ def _preserved_uuid(value: object) -> str | None:
         return None
 
 
+def _tenant(target: Target, row: dict[str, object]) -> str:
+    source_tenant = row.get("tenant_id")
+    if source_tenant in {None, ""}:
+        return target.tenant_id
+    imported_organization = target.lookup_mapping(
+        "portfolio",
+        "organizations",
+        source_tenant,
+    )
+    return imported_organization or target.tenant_id
+
+
 def _source_artifact(
     reference: dict[str, object],
     source_root: Path,
@@ -563,7 +575,7 @@ def import_research(
             "next_run_at",
         ),
         transform=lambda row: {
-            "tenant_id": target.tenant_id,
+            "tenant_id": _tenant(target, row),
             "user_key": _user(target, row, user_map),
             "module_key": str(row["module_key"]),
             "module_version": str(row["module_version"]),
@@ -587,11 +599,17 @@ def import_research(
     ) -> dict[str, object]:
         job_id = _uuid(row["job_id"])
         user_key = _user(target, row, user_map)
+        tenant_id = _tenant(target, row)
         context = scanner_json_object(
             row["context_json"],
             "context_json",
         )
-        context["tenant_id"] = target.tenant_id
+        if str(context.get("tenant_id")) != str(row.get("tenant_id")):
+            raise ValueError(
+                "analysis subscription job context tenant does not match "
+                "its source row"
+            )
+        context["tenant_id"] = tenant_id
         context["user_key"] = user_key
         target.mapping(
             source_store="research",
@@ -605,10 +623,10 @@ def import_research(
         return {
             "job_id": job_id,
             "idempotency_key": (
-                f"import:{target.tenant_id}:{user_key}:"
+                f"import:{tenant_id}:{user_key}:"
                 f"{row['idempotency_key']}"
             ),
-            "tenant_id": target.tenant_id,
+            "tenant_id": tenant_id,
             "user_key": user_key,
             "module_key": str(row["module_key"]),
             "module_version": str(row["module_version"]),
