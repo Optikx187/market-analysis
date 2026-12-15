@@ -15,6 +15,8 @@ from app.analysis_modules import (
     AnalysisRunRequest,
     CurrentSignalAnalysisModule,
     CurrentSignalAnalysisModuleV110,
+    _recommendation_draft,
+    _recommendation_policy,
     default_analysis_registry,
 )
 from app.analysis_store import AnalysisStore
@@ -177,6 +179,44 @@ def test_equity_intraday_recommendation_expires_at_session_close() -> None:
         result.normalized_event.expires_at
         == result.recommendation.expires_at
     )
+
+
+@pytest.mark.parametrize(
+    ("direction", "stop_loss"),
+    [("BUY", 99.95), ("SELL", 100.05)],
+)
+def test_actionable_entry_zone_stays_inside_stop(
+    direction: str,
+    stop_loss: float,
+) -> None:
+    generated_at = datetime(2026, 1, 2, 15, tzinfo=timezone.utc)
+    analysis_context = context(
+        asset_type="stock",
+        horizon="swing",
+        generated_at=generated_at,
+    )
+    recommendation = _recommendation_draft(
+        analysis_context,
+        {
+            "signal": {
+                "direction": direction,
+                "suppressed": False,
+                "trigger_price": 100.0,
+                "atr_value": 10.0,
+                "stop_loss": stop_loss,
+                "target_price": 110.0 if direction == "BUY" else 90.0,
+                "reason": "Deterministic boundary fixture",
+            }
+        },
+        expires_at=generated_at + timedelta(days=3),
+        policy=_recommendation_policy("stock", "swing"),
+    )
+
+    assert recommendation.entry_zone is not None
+    if direction == "BUY":
+        assert recommendation.entry_zone["low"] > stop_loss
+    else:
+        assert recommendation.entry_zone["high"] < stop_loss
 
 
 def test_recommendations_are_immutable_scoped_and_project_current_state(

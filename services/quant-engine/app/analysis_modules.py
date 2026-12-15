@@ -587,17 +587,16 @@ def _recommendation_draft(
         action = "HOLD"
     trigger = _finite_float(signal.get("trigger_price"))
     atr = _finite_float(signal.get("atr_value"))
-    entry_zone = None
-    if trigger is not None and trigger > 0:
-        offset = max(
-            (atr or 0.0) * _ENTRY_ATR_MULTIPLIERS[context.request.horizon],
-            trigger * 0.001,
-        )
-        entry_zone = {
-            "low": round(max(0.000001, trigger - offset), 6),
-            "high": round(trigger + offset, 6),
-        }
     stop_loss = _positive_float(signal.get("stop_loss"))
+    entry_zone = _recommendation_entry_zone(
+        action=action,
+        trigger=trigger,
+        atr=atr,
+        stop_loss=stop_loss,
+        horizon=context.request.horizon,
+    )
+    if action in {"BUY", "SELL"} and entry_zone is None:
+        action = "WATCH"
     target = _positive_float(signal.get("target_price"))
     regime_value = signal.get("market_regime")
     regime = regime_value if isinstance(regime_value, dict) else {}
@@ -661,6 +660,39 @@ def _recommendation_draft(
             liquidity_note=policy[4],
         ),
     )
+
+
+def _recommendation_entry_zone(
+    *,
+    action: str,
+    trigger: float | None,
+    atr: float | None,
+    stop_loss: float | None,
+    horizon: str,
+) -> dict[str, float] | None:
+    if action not in {"BUY", "SELL"} or trigger is None or trigger <= 0:
+        return None
+    offset = max(
+        (atr or 0.0) * _ENTRY_ATR_MULTIPLIERS[horizon],
+        trigger * 0.001,
+    )
+    if stop_loss is not None:
+        stop_distance = (
+            trigger - stop_loss
+            if action == "BUY"
+            else stop_loss - trigger
+        )
+        if stop_distance <= 0:
+            return None
+        offset = min(offset, stop_distance / 2)
+    low = round(max(0.000001, trigger - offset), 6)
+    high = round(trigger + offset, 6)
+    if stop_loss is not None and (
+        (action == "BUY" and low <= stop_loss)
+        or (action == "SELL" and high >= stop_loss)
+    ):
+        return None
+    return {"low": low, "high": high}
 
 
 def _version_tuple(
