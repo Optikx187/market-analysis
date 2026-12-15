@@ -59,6 +59,15 @@ evidence, and lineage. To roll back to code expecting `0004_research`, stop
 quant/scanner processes and restore the verified pre-migration research
 backup; do not delete research evidence or stamp the live schema backward.
 
+The additive `0006_research` migration stores immutable, tenant-aware
+recommendation records for intraday, swing, and long-term analysis.
+Freshness is computed from expiry and newer records, so historical evidence
+is never rewritten when a recommendation expires or is superseded. Import
+preserves record identifiers while remapping the audience to the selected
+target tenant and user. To roll back to code expecting `0005_research`, stop
+quant/scanner processes and restore the verified pre-migration research
+backup; do not delete recommendation evidence or stamp the schema backward.
+
 For a fresh deployment, initialize `.env`, start PostgreSQL, build the service
 images, and apply every service-owned migration before starting the PostgreSQL
 overlay:

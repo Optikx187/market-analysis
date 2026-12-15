@@ -645,6 +645,68 @@ def import_research(
         ),
         transform=analysis_run,
     )
+
+    def recommendation_record(
+        row: dict[str, object],
+    ) -> dict[str, object]:
+        recommendation_id = _uuid(row["recommendation_id"])
+        run_id = _uuid(row["run_id"])
+        user_key = _user(row, user_map)
+        record = scanner_json_object(
+            row["record_json"],
+            "record_json",
+        )
+        record["recommendation_id"] = recommendation_id
+        record["run_id"] = run_id
+        record["audience"] = {
+            "tenant_id": target.tenant_id,
+            "user_key": user_key,
+        }
+        target.mapping(
+            source_store="research",
+            source_table="recommendation_records",
+            source_key=source_key(recommendation_id),
+            source_row_checksum=checksum(row),
+            target_schema="research",
+            target_table="recommendation_records",
+            preserve_uuid=recommendation_id,
+        )
+        return {
+            "recommendation_id": recommendation_id,
+            "run_id": run_id,
+            "tenant_id": target.tenant_id,
+            "user_key": user_key,
+            "module_key": str(row["module_key"]),
+            "module_version": str(row["module_version"]),
+            "strategy_version": str(row["strategy_version"]),
+            "ticker": str(row["ticker"]).strip().upper(),
+            "asset_type": str(row["asset_type"]),
+            "horizon": str(row["horizon"]),
+            "action": str(row["action"]),
+            "generated_at": _time(row["generated_at"]),
+            "expires_at": _time(row["expires_at"]),
+            "record_json": record,
+            "record_sha256": checksum(record),
+            "created_at": _time(row["created_at"]),
+        }
+
+    _import_table(
+        source,
+        target,
+        report,
+        table="recommendation_records",
+        conflict_columns=("recommendation_id",),
+        compare_columns=(
+            "run_id",
+            "tenant_id",
+            "user_key",
+            "module_key",
+            "module_version",
+            "record_json",
+            "record_sha256",
+        ),
+        transform=recommendation_record,
+    )
     import_scanner_state(
         source,
         target,

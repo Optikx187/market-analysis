@@ -591,6 +591,20 @@ def main() -> int:
             "sent",
             "scanner notification idempotency reconciliation",
         )
+        assert_equal(
+            psql(
+                postgres,
+                "import_test",
+                "SELECT user_key || '|' || "
+                "(record_json #>> '{audience,user_key}') || '|' || "
+                "tenant_id::text || '|' || "
+                "(record_json #>> '{audience,tenant_id}') "
+                "FROM research.recommendation_records",
+            ),
+            "alice|alice|00000000-0000-7000-8000-000000000001|"
+            "00000000-0000-7000-8000-000000000001",
+            "recommendation audience reconciliation",
+        )
         for path, before in source_hashes.items():
             assert_equal(sha256(path), before, f"source unchanged {path.name}")
 
@@ -666,7 +680,7 @@ def main() -> int:
             "PostgreSQL import verification passed: dry-run decisions, "
             "read-only sources, interrupted resume, repeated idempotency, "
             "duplicate conflicts, exact finance, artifacts, durable scanner "
-            "state, and fail-closed live controls."
+            "state, immutable recommendations, and fail-closed live controls."
         )
         return 0
     except (OSError, VerificationError) as error:

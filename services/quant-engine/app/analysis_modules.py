@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import hashlib
+import math
 import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Protocol
+from typing import Literal, Protocol
 
 import pandas as pd
 from pydantic import BaseModel, ConfigDict, Field
@@ -80,6 +81,64 @@ class AnalysisEvidence(BaseModel):
     payload: dict[str, object] = Field(default_factory=dict)
 
 
+class RecommendationAudience(BaseModel):
+    tenant_id: str
+    user_key: str
+
+    model_config = ConfigDict(frozen=True)
+
+
+class RecommendationAssumptions(BaseModel):
+    market_calendar: str
+    holding_period: str
+    estimated_round_trip_cost_bps: float = Field(ge=0)
+    minimum_median_dollar_volume: float = Field(ge=0)
+    liquidity_note: str
+
+    model_config = ConfigDict(frozen=True)
+
+
+class RecommendationTarget(BaseModel):
+    price: float = Field(gt=0)
+    label: str
+
+    model_config = ConfigDict(frozen=True)
+
+
+class RecommendationDraft(BaseModel):
+    schema_version: str = "1.0.0"
+    strategy_version: str
+    action: Literal["BUY", "SELL", "HOLD", "WATCH"]
+    generated_at: datetime
+    expires_at: datetime
+    entry_zone: dict[str, float] | None
+    stop_loss: float | None
+    targets: list[RecommendationTarget]
+    time_stop: str
+    invalidation: str
+    calibrated_evidence: dict[str, object]
+    regime: dict[str, object]
+    portfolio_impact: dict[str, object]
+    rationale: str
+    delivery_state: Literal["not-routed"] = "not-routed"
+    assumptions: RecommendationAssumptions
+
+    model_config = ConfigDict(frozen=True)
+
+
+class RecommendationRecord(RecommendationDraft):
+    recommendation_id: str
+    run_id: str
+    audience: RecommendationAudience
+    module_key: str
+    module_version: str
+    ticker: str
+    asset_type: str
+    horizon: str
+    evidence: list[AnalysisEvidence]
+    lineage: dict[str, object]
+
+
 class NormalizedAnalysisEvent(BaseModel):
     event_type: str
     schema_version: str = "1.0.0"
@@ -99,6 +158,7 @@ class AnalysisModuleResult(BaseModel):
     evidence: list[AnalysisEvidence]
     lineage: dict[str, object]
     normalized_event: NormalizedAnalysisEvent
+    recommendation: RecommendationDraft | None = None
 
 
 class CurrentSignalPayload(BaseModel):
@@ -310,10 +370,268 @@ class CurrentSignalAnalysisModule:
         )
 
 
+_HORIZON_POLICIES: dict[
+    tuple[str, str],
+    tuple[int, float, str, float, str],
+] = {
+    (
+        "stock",
+        "intraday",
+    ): (
+        21_600,
+        12.0,
+        "Close before the XNYS session ends",
+        5_000_000.0,
+        "Use regular-session liquidity; avoid opening and closing auctions.",
+    ),
+    (
+        "stock",
+        "short-term",
+    ): (
+        259_200,
+        18.0,
+        "10 XNYS trading sessions",
+        10_000_000.0,
+        "Legacy alias for the swing horizon.",
+    ),
+    (
+        "stock",
+        "swing",
+    ): (
+        259_200,
+        18.0,
+        "10 XNYS trading sessions",
+        10_000_000.0,
+        "Account for overnight gaps and scheduled earnings.",
+    ),
+    (
+        "stock",
+        "long-term",
+    ): (
+        2_592_000,
+        10.0,
+        "180 calendar days",
+        20_000_000.0,
+        "Prefer sustained daily liquidity across multiple market regimes.",
+    ),
+    (
+        "crypto",
+        "intraday",
+    ): (
+        43_200,
+        25.0,
+        "12 hours",
+        10_000_000.0,
+        "Use 24/7 venue liquidity and allow for spread variation.",
+    ),
+    (
+        "crypto",
+        "short-term",
+    ): (
+        604_800,
+        35.0,
+        "14 calendar days",
+        20_000_000.0,
+        "Legacy alias for the swing horizon.",
+    ),
+    (
+        "crypto",
+        "swing",
+    ): (
+        604_800,
+        35.0,
+        "14 calendar days",
+        20_000_000.0,
+        "Account for continuous weekend trading and venue fragmentation.",
+    ),
+    (
+        "crypto",
+        "long-term",
+    ): (
+        2_592_000,
+        20.0,
+        "180 calendar days",
+        30_000_000.0,
+        "Use 24/7 liquidity and reassess custody and venue risk.",
+    ),
+}
+
+_ENTRY_ATR_MULTIPLIERS = {
+    "intraday": 0.10,
+    "short-term": 0.25,
+    "swing": 0.25,
+    "long-term": 0.50,
+}
+
+
+class CurrentSignalAnalysisModuleV110(CurrentSignalAnalysisModule):
+    definition = AnalysisModuleDefinition(
+        module_key="current-signal-analysis",
+        module_version="1.1.0",
+        display_name="Multi-Horizon Current Signal Analysis",
+        description=(
+            "Existing EMA/RSI/ATR signal with versioned intraday, swing, "
+            "and long-term recommendation records. Financial signal math "
+            "is unchanged from version 1.0.0."
+        ),
+        supported_asset_types=["stock", "crypto"],
+        supported_horizons=[
+            "intraday",
+            "short-term",
+            "swing",
+            "long-term",
+        ],
+        requirements=[
+            DataRequirement(
+                interval="1d",
+                minimum_candles=201,
+                max_age_seconds=432_000,
+            )
+        ],
+        input_schema=AnalysisRunRequest.model_json_schema(),
+        output_schema=CurrentSignalOutput.model_json_schema(),
+        result_ttl_seconds=2_592_000,
+        normalized_event_type="analysis.recommendation.v1",
+    )
+
+    def run(self, context: AnalysisContext) -> AnalysisModuleResult:
+        result = super().run(context)
+        policy = _recommendation_policy(
+            context.request.asset_type,
+            context.request.horizon,
+        )
+        expires_at = context.generated_at + timedelta(
+            seconds=policy[0]
+        )
+        event = result.normalized_event.model_copy(
+            update={"expires_at": expires_at}
+        )
+        return result.model_copy(
+            update={
+                "normalized_event": event,
+                "recommendation": _recommendation_draft(
+                    context,
+                    result.output,
+                    expires_at=expires_at,
+                    policy=policy,
+                ),
+            }
+        )
+
+
 def default_analysis_registry() -> AnalysisModuleRegistry:
     registry = AnalysisModuleRegistry()
     registry.register(CurrentSignalAnalysisModule())
+    registry.register(CurrentSignalAnalysisModuleV110())
     return registry
+
+
+def _recommendation_policy(
+    asset_type: str,
+    horizon: str,
+) -> tuple[int, float, str, float, str]:
+    try:
+        return _HORIZON_POLICIES[(asset_type, horizon)]
+    except KeyError as error:
+        raise ValueError(
+            f"No recommendation policy for {asset_type}/{horizon}"
+        ) from error
+
+
+def _recommendation_draft(
+    context: AnalysisContext,
+    output: dict[str, object],
+    *,
+    expires_at: datetime,
+    policy: tuple[int, float, str, float, str],
+) -> RecommendationDraft:
+    signal_value = output.get("signal")
+    signal = signal_value if isinstance(signal_value, dict) else {}
+    direction = str(signal.get("direction") or "").upper()
+    suppressed = bool(signal.get("suppressed", False))
+    action: Literal["BUY", "SELL", "HOLD", "WATCH"]
+    if direction in {"BUY", "SELL"} and not suppressed:
+        action = direction
+    elif direction in {"BUY", "SELL"}:
+        action = "WATCH"
+    else:
+        action = "HOLD"
+    trigger = _finite_float(signal.get("trigger_price"))
+    atr = _finite_float(signal.get("atr_value"))
+    entry_zone = None
+    if trigger is not None and trigger > 0:
+        offset = max(
+            (atr or 0.0) * _ENTRY_ATR_MULTIPLIERS[context.request.horizon],
+            trigger * 0.001,
+        )
+        entry_zone = {
+            "low": round(max(0.000001, trigger - offset), 6),
+            "high": round(trigger + offset, 6),
+        }
+    stop_loss = _positive_float(signal.get("stop_loss"))
+    target = _positive_float(signal.get("target_price"))
+    regime_value = signal.get("market_regime")
+    regime = regime_value if isinstance(regime_value, dict) else {}
+    rationale = str(
+        signal.get("reason")
+        or "No actionable signal passed the current strategy rules."
+    )
+    if action in {"HOLD", "WATCH"}:
+        rationale = (
+            f"{rationale} This record is not an instruction to trade."
+        )
+    calendar = (
+        "XNYS regular trading sessions"
+        if context.request.asset_type == "stock"
+        else "24/7 crypto market"
+    )
+    return RecommendationDraft(
+        strategy_version="ema-rsi-atr-v1",
+        action=action,
+        generated_at=context.generated_at,
+        expires_at=expires_at,
+        entry_zone=entry_zone,
+        stop_loss=stop_loss,
+        targets=(
+            [RecommendationTarget(price=target, label="Strategy target")]
+            if target is not None
+            else []
+        ),
+        time_stop=policy[2],
+        invalidation=(
+            f"Invalidate if price reaches {stop_loss:.6f} or the record "
+            "expires."
+            if stop_loss is not None
+            else "No actionable setup; reassess only after a new analysis."
+        ),
+        calibrated_evidence={
+            "status": "not-evaluated",
+            "sample_size": 0,
+            "claim": (
+                "The current strategy adapter does not claim calibrated "
+                "future performance."
+            ),
+        },
+        regime=regime,
+        portfolio_impact={
+            "available_capital": context.request.available_capital,
+            "kelly_pct": _finite_float(signal.get("kelly_pct")) or 0.0,
+            "recommended_size_usd": (
+                _finite_float(signal.get("optimal_size_usd")) or 0.0
+            ),
+            "volatility_scalar": (
+                _finite_float(signal.get("volatility_scalar")) or 0.0
+            ),
+        },
+        rationale=rationale,
+        assumptions=RecommendationAssumptions(
+            market_calendar=calendar,
+            holding_period=policy[2],
+            estimated_round_trip_cost_bps=policy[1],
+            minimum_median_dollar_volume=policy[3],
+            liquidity_note=policy[4],
+        ),
+    )
 
 
 def _version_tuple(
@@ -329,6 +647,19 @@ def _version_tuple(
         if identifier
     )
     return major, minor, patch, int(not suffix), prerelease
+
+
+def _finite_float(value: object) -> float | None:
+    try:
+        result = float(value)
+    except (TypeError, ValueError):
+        return None
+    return result if math.isfinite(result) else None
+
+
+def _positive_float(value: object) -> float | None:
+    result = _finite_float(value)
+    return result if result is not None and result > 0 else None
 
 
 def _frame_lineage(
