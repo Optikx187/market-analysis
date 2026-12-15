@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Literal, Protocol
 
+import exchange_calendars
 import pandas as pd
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -500,8 +501,9 @@ class CurrentSignalAnalysisModuleV110(CurrentSignalAnalysisModule):
             context.request.asset_type,
             context.request.horizon,
         )
-        expires_at = context.generated_at + timedelta(
-            seconds=policy[0]
+        expires_at = _recommendation_expiry(
+            context,
+            ttl_seconds=policy[0],
         )
         event = result.normalized_event.model_copy(
             update={"expires_at": expires_at}
@@ -536,6 +538,33 @@ def _recommendation_policy(
         raise ValueError(
             f"No recommendation policy for {asset_type}/{horizon}"
         ) from error
+
+
+def _recommendation_expiry(
+    context: AnalysisContext,
+    *,
+    ttl_seconds: int,
+) -> datetime:
+    expires_at = context.generated_at + timedelta(seconds=ttl_seconds)
+    if (
+        context.request.asset_type != "stock"
+        or context.request.horizon != "intraday"
+    ):
+        return expires_at
+    generated = pd.Timestamp(context.generated_at)
+    if generated.tzinfo is None:
+        generated = generated.tz_localize("UTC")
+    else:
+        generated = generated.tz_convert("UTC")
+    calendar = exchange_calendars.get_calendar("XNYS")
+    minute = generated.floor("min")
+    if not calendar.is_open_on_minute(minute):
+        return context.generated_at
+    session = calendar.minute_to_session(minute)
+    session_close = calendar.session_close(session).to_pydatetime()
+    if context.generated_at.tzinfo is None:
+        session_close = session_close.replace(tzinfo=None)
+    return min(expires_at, session_close)
 
 
 def _recommendation_draft(

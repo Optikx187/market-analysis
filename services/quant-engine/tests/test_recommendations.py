@@ -155,6 +155,30 @@ def test_equity_and_crypto_horizon_assumptions_are_distinct() -> None:
     )
 
 
+def test_equity_intraday_recommendation_expires_at_session_close() -> None:
+    generated_at = datetime(2026, 1, 2, 20, tzinfo=timezone.utc)
+    result = CurrentSignalAnalysisModuleV110().run(
+        context(
+            asset_type="stock",
+            horizon="intraday",
+            generated_at=generated_at,
+        )
+    )
+
+    assert result.recommendation is not None
+    assert result.recommendation.expires_at == datetime(
+        2026,
+        1,
+        2,
+        21,
+        tzinfo=timezone.utc,
+    )
+    assert (
+        result.normalized_event.expires_at
+        == result.recommendation.expires_at
+    )
+
+
 def test_recommendations_are_immutable_scoped_and_project_current_state(
     tmp_path: Path,
 ) -> None:
