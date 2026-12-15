@@ -297,7 +297,15 @@ def job_catalog(base_ref: str) -> dict[str, Job]:
                         "docker",
                         "build",
                         "--quiet",
-                        f"services/{service}",
+                        *(
+                            (
+                                "-f",
+                                "services/notification-gateway/Dockerfile",
+                                ".",
+                            )
+                            if service == "notification-gateway"
+                            else (f"services/{service}",)
+                        ),
                     ),
                 ),
             )
