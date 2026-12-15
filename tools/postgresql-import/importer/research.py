@@ -670,7 +670,7 @@ def import_research(
         event_value = row.get("normalized_event_json")
         return {
             "run_id": run_id,
-            "tenant_id": target.tenant_id,
+            "tenant_id": _tenant(target, row),
             "user_key": _user(target, row, user_map),
             "module_key": str(row["module_key"]),
             "module_version": str(row["module_version"]),
@@ -733,6 +733,7 @@ def import_research(
         recommendation_id = _uuid(row["recommendation_id"])
         run_id = _uuid(row["run_id"])
         user_key = _user(target, row, user_map)
+        tenant_id = _tenant(target, row)
         record = scanner_json_object(
             row["record_json"],
             "record_json",
@@ -740,7 +741,7 @@ def import_research(
         record["recommendation_id"] = recommendation_id
         record["run_id"] = run_id
         record["audience"] = {
-            "tenant_id": target.tenant_id,
+            "tenant_id": tenant_id,
             "user_key": user_key,
         }
         target.mapping(
@@ -755,7 +756,7 @@ def import_research(
         return {
             "recommendation_id": recommendation_id,
             "run_id": run_id,
-            "tenant_id": target.tenant_id,
+            "tenant_id": tenant_id,
             "user_key": user_key,
             "module_key": str(row["module_key"]),
             "module_version": str(row["module_version"]),

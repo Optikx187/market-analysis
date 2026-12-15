@@ -395,7 +395,7 @@ def seed_research(root: Path) -> None:
         "analysis_module_runs",
         {
             "run_id": analysis_run_id,
-            "tenant_id": TENANT_ID,
+            "tenant_id": SECOND_ORGANIZATION_ID,
             "user_key": "alice",
             "module_key": "current-signal-analysis",
             "module_version": "1.1.0",
@@ -433,7 +433,7 @@ def seed_research(root: Path) -> None:
         "run_id": analysis_run_id,
         "schema_version": "1.0.0",
         "audience": {
-            "tenant_id": TENANT_ID,
+            "tenant_id": SECOND_ORGANIZATION_ID,
             "user_key": "alice",
         },
         "module_key": "current-signal-analysis",
@@ -466,7 +466,7 @@ def seed_research(root: Path) -> None:
         {
             "recommendation_id": recommendation_id,
             "run_id": analysis_run_id,
-            "tenant_id": TENANT_ID,
+            "tenant_id": SECOND_ORGANIZATION_ID,
             "user_key": "alice",
             "module_key": "current-signal-analysis",
             "module_version": "1.1.0",

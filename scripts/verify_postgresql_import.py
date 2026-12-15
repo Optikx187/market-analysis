@@ -651,14 +651,20 @@ def main() -> int:
             psql(
                 postgres,
                 "import_test",
-                "SELECT user_key || '|' || "
-                "(record_json #>> '{audience,user_key}') || '|' || "
-                "tenant_id::text || '|' || "
-                "(record_json #>> '{audience,tenant_id}') "
-                "FROM research.recommendation_records",
+                "SELECT recommendation.user_key || '|' || "
+                "(recommendation.record_json "
+                "#>> '{audience,user_key}') || '|' || "
+                "recommendation.tenant_id::text || '|' || "
+                "(recommendation.record_json "
+                "#>> '{audience,tenant_id}') || '|' || "
+                "run.tenant_id::text "
+                "FROM research.recommendation_records AS recommendation "
+                "JOIN research.analysis_module_runs AS run "
+                "ON run.run_id = recommendation.run_id",
             ),
-            "alice|alice|00000000-0000-7000-8000-000000000001|"
-            "00000000-0000-7000-8000-000000000001",
+            "alice|alice|22222222-2222-4222-8222-222222222222|"
+            "22222222-2222-4222-8222-222222222222|"
+            "22222222-2222-4222-8222-222222222222",
             "recommendation audience reconciliation",
         )
         for path, before in source_hashes.items():
