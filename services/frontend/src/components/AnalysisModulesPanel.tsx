@@ -33,6 +33,7 @@ export default function AnalysisModulesPanel({
 }: Props) {
   const [modules, setModules] = useState<AnalysisModuleSubscription[]>([]);
   const [drafts, setDrafts] = useState<Record<string, AnalysisSubscriptionConfig>>({});
+  const [tickerInputs, setTickerInputs] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -46,6 +47,14 @@ export default function AnalysisModulesPanel({
       setDrafts(
         Object.fromEntries(
           catalog.map((module) => [module.module_key, normalizedConfig(module)]),
+        ),
+      );
+      setTickerInputs(
+        Object.fromEntries(
+          catalog.map((module) => [
+            module.module_key,
+            normalizedConfig(module).watchlist.tickers.join(", "),
+          ]),
         ),
       );
     } catch {
@@ -89,6 +98,22 @@ export default function AnalysisModulesPanel({
     }
   };
 
+  const setWatchlistMode = (
+    moduleKey: string,
+    mode: "all" | "tickers",
+  ) => {
+    if (mode === "all") {
+      setTickerInputs((current) => ({ ...current, [moduleKey]: "" }));
+    }
+    updateDraft(moduleKey, (current) => ({
+      ...current,
+      watchlist: {
+        mode,
+        tickers: mode === "all" ? [] : current.watchlist.tickers,
+      },
+    }));
+  };
+
   if (loading) {
     return <div className="surface-card p-5 text-sm text-[var(--muted-foreground)]">Loading analysis modules…</div>;
   }
@@ -110,7 +135,8 @@ export default function AnalysisModulesPanel({
 
       {modules.map((module) => {
         const config = drafts[module.module_key] ?? normalizedConfig(module);
-        const selectedTickers = config.watchlist.tickers.join(", ");
+        const selectedTickers = tickerInputs[module.module_key]
+          ?? config.watchlist.tickers.join(", ");
         return (
           <section key={module.module_key} className="surface-card p-4 sm:p-5">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
@@ -190,13 +216,10 @@ export default function AnalysisModulesPanel({
                   <select
                     value={config.watchlist.mode}
                     disabled={!canManage}
-                    onChange={(event) => updateDraft(module.module_key, (current) => ({
-                      ...current,
-                      watchlist: {
-                        mode: event.target.value as "all" | "tickers",
-                        tickers: event.target.value === "all" ? [] : current.watchlist.tickers,
-                      },
-                    }))}
+                    onChange={(event) => setWatchlistMode(
+                      module.module_key,
+                      event.target.value as "all" | "tickers",
+                    )}
                     className="mt-1 w-full rounded border bg-[var(--input)] px-2 py-1.5 text-sm"
                   >
                     <option value="all">Entire workspace watchlist</option>
@@ -210,16 +233,23 @@ export default function AnalysisModulesPanel({
                       value={selectedTickers}
                       disabled={!canManage}
                       placeholder="AAPL, BTC"
-                      onChange={(event) => updateDraft(module.module_key, (current) => ({
-                        ...current,
-                        watchlist: {
-                          ...current.watchlist,
-                          tickers: event.target.value
-                            .split(",")
-                            .map((ticker) => ticker.trim().toUpperCase())
-                            .filter(Boolean),
-                        },
-                      }))}
+                      onChange={(event) => {
+                        const value = event.target.value;
+                        setTickerInputs((current) => ({
+                          ...current,
+                          [module.module_key]: value,
+                        }));
+                        updateDraft(module.module_key, (current) => ({
+                          ...current,
+                          watchlist: {
+                            ...current.watchlist,
+                            tickers: value
+                              .split(",")
+                              .map((ticker) => ticker.trim().toUpperCase())
+                              .filter(Boolean),
+                          },
+                        }));
+                      }}
                       className="mt-1 w-full rounded border bg-[var(--input)] px-2 py-1.5 text-sm"
                     />
                   </label>
