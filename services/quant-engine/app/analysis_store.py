@@ -253,12 +253,31 @@ class AnalysisStore:
                     WHERE tenant_id = {self._tenant()}
                       AND user_key = :user_key
                       AND module_key = :module_key
+                      AND (
+                          module_version <> :module_version
+                          OR enabled <> :enabled
+                          OR config_json
+                             <> {self._json_cast("config_json")}
+                      )
                     """
                 ),
                 values,
             )
-            if result.rowcount != 1:
-                raise KeyError(module_key)
+            if result.rowcount == 0:
+                exists = connection.execute(
+                    text(
+                        f"""
+                        SELECT 1
+                        FROM {self.selection_table}
+                        WHERE tenant_id = {self._tenant()}
+                          AND user_key = :user_key
+                          AND module_key = :module_key
+                        """
+                    ),
+                    values,
+                ).scalar_one_or_none()
+                if exists is None:
+                    raise KeyError(module_key)
         return self.get_selection(module_key)
 
     def get_selection(self, module_key: str) -> dict[str, object]:

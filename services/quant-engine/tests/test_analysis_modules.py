@@ -391,6 +391,20 @@ def test_subscription_schedule_enqueues_explicit_immutable_jobs(
     assert selection["next_run_at"] == (
         now + timedelta(minutes=30)
     ).isoformat()
+    unchanged = store.set_selection(
+        definition.module_key,
+        definition.module_version,
+        enabled=True,
+        config=config.model_dump(mode="json"),
+        now=now + timedelta(minutes=10),
+    )
+    assert unchanged["selection_revision"] == 2
+    assert unchanged["next_run_at"] == (
+        now + timedelta(minutes=30)
+    ).isoformat()
+    assert store.enqueue_due_subscriptions(
+        now=now + timedelta(minutes=10)
+    ) == []
     persisted = store.list_subscription_jobs()
     assert persisted[0]["context"]["tenant_id"] == store.tenant_id
     with pytest.raises(DatabaseError, match="immutable"):
