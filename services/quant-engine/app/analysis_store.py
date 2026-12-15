@@ -643,8 +643,19 @@ class AnalysisStore:
             predicates.append("ticker = :ticker")
             values["ticker"] = ticker.strip().upper()
         if horizon is not None:
-            predicates.append("horizon = :horizon")
-            values["horizon"] = horizon
+            normalized_horizon = horizon.strip().lower()
+            if normalized_horizon in {"short-term", "swing"}:
+                predicates.append(
+                    "horizon IN (:horizon, :related_horizon)"
+                )
+                values["related_horizon"] = (
+                    "swing"
+                    if normalized_horizon == "short-term"
+                    else "short-term"
+                )
+            else:
+                predicates.append("horizon = :horizon")
+            values["horizon"] = normalized_horizon
         with self.engine.connect() as connection:
             rows = connection.execute(
                 text(
@@ -708,7 +719,7 @@ class AnalysisStore:
                 str(record["module_key"]),
                 str(record["ticker"]),
                 str(record["asset_type"]),
-                str(record["horizon"]),
+                _lifecycle_horizon(record["horizon"]),
             )
             latest_by_key.setdefault(
                 key,
@@ -720,7 +731,7 @@ class AnalysisStore:
                 str(record["module_key"]),
                 str(record["ticker"]),
                 str(record["asset_type"]),
-                str(record["horizon"]),
+                _lifecycle_horizon(record["horizon"]),
             )
             latest_id = latest_by_key[key]
             expires_at = _as_datetime(record["expires_at"])
@@ -742,6 +753,11 @@ class AnalysisStore:
                 }
             )
         return decorated
+
+
+def _lifecycle_horizon(value: object) -> str:
+    horizon = str(value)
+    return "swing" if horizon == "short-term" else horizon
 
 
 def _as_datetime(value: object) -> datetime:

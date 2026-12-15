@@ -293,6 +293,50 @@ def test_recommendations_are_immutable_scoped_and_project_current_state(
             )
 
 
+def test_swing_recommendation_supersedes_legacy_short_term_alias(
+    tmp_path: Path,
+) -> None:
+    store = migrated_store(tmp_path)
+    registry = default_analysis_registry()
+    store.sync_registry(registry)
+    module = registry.get("current-signal-analysis")
+    generated_at = datetime(2026, 1, 2, 15, tzinfo=timezone.utc)
+    for offset, horizon in enumerate(("short-term", "swing")):
+        run_context = context(
+            asset_type="stock",
+            horizon=horizon,
+            generated_at=generated_at + timedelta(hours=offset),
+        )
+        store.save_run(
+            module.definition,
+            run_context.request,
+            module.run(run_context),
+            started_at=run_context.generated_at,
+            completed_at=run_context.generated_at + timedelta(seconds=1),
+        )
+
+    history = store.list_recommendations(
+        ticker="AAPL",
+        horizon="short-term",
+        now=generated_at + timedelta(hours=2),
+    )
+
+    assert [item["horizon"] for item in history] == [
+        "swing",
+        "short-term",
+    ]
+    assert [item["lifecycle_status"] for item in history] == [
+        "current",
+        "superseded",
+    ]
+    assert store.list_recommendations(
+        ticker="AAPL",
+        horizon="swing",
+        current_only=True,
+        now=generated_at + timedelta(hours=2),
+    ) == [history[0]]
+
+
 def test_legacy_module_version_does_not_create_recommendation_record(
     tmp_path: Path,
 ) -> None:
