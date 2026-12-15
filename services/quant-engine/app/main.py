@@ -1530,6 +1530,14 @@ async def run_analysis_module(
             "Horizon is outside the subscription scope",
         )
     normalized = request.ticker.strip().upper()
+    if (
+        subscription.watchlist.mode == "tickers"
+        and normalized not in subscription.watchlist.tickers
+    ):
+        raise HTTPException(
+            422,
+            "Ticker is outside the subscription scope",
+        )
     request = request.model_copy(update={"ticker": normalized})
     quality = await _require_eligible_data(normalized)
     required_intervals = [

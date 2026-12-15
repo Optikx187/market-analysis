@@ -649,6 +649,31 @@ def test_module_api_persists_valid_result_and_fails_closed_on_stale_data(
             )
         )
     assert rejected.value.status_code == 422
+    store.set_selection(
+        "current-signal-analysis",
+        "1.1.0",
+        enabled=True,
+        config={
+            "watchlist": {
+                "mode": "tickers",
+                "tickers": ["MSFT"],
+            }
+        },
+    )
+    quality_check = AsyncMock(return_value=quality())
+    monkeypatch.setattr(main, "_require_eligible_data", quality_check)
+    with pytest.raises(main.HTTPException) as outside_scope:
+        asyncio.run(
+            main.run_analysis_module(
+                "current-signal-analysis",
+                request,
+            )
+        )
+    assert outside_scope.value.status_code == 422
+    assert outside_scope.value.detail == (
+        "Ticker is outside the subscription scope"
+    )
+    quality_check.assert_not_awaited()
     with store.engine.connect() as connection:
         assert connection.execute(
             text("SELECT count(*) FROM analysis_module_runs")
