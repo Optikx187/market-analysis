@@ -14,7 +14,7 @@ from importer.target import Target
 
 EXPECTED_REVISIONS = {
     "market": "0005_data",
-    "research": "0006_research",
+    "research": "0007_research",
     "portfolio": "0003_portfolio",
 }
 
@@ -26,6 +26,7 @@ DOMAIN_TABLES = {
         "backtest_artifacts",
         "analysis_module_definitions",
         "analysis_module_selections",
+        "analysis_subscription_jobs",
         "analysis_module_runs",
         "recommendation_records",
     ),

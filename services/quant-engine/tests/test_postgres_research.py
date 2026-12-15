@@ -11,6 +11,7 @@ from app.analysis_modules import (
     AnalysisEvidence,
     AnalysisModuleResult,
     AnalysisRunRequest,
+    AnalysisSubscriptionConfig,
     NormalizedAnalysisEvent,
     RecommendationAssumptions,
     RecommendationDraft,
@@ -361,6 +362,30 @@ def test_postgresql_analysis_registry_is_versioned_and_tenant_scoped() -> None:
     assert bob.get_selection(definition.module_key)["enabled"] is True
 
     generated_at = datetime.now().astimezone()
+    subscription = AnalysisSubscriptionConfig.model_validate(
+        {
+            "schedule": {
+                "enabled": True,
+                "cadence_minutes": 60,
+            },
+            "asset_types": ["crypto"],
+            "horizons": ["swing"],
+        }
+    )
+    bob.set_selection(
+        definition.module_key,
+        definition.module_version,
+        enabled=True,
+        config=subscription.model_dump(mode="json"),
+        now=generated_at,
+    )
+    jobs = alice.enqueue_due_subscriptions(now=generated_at)
+    bob_jobs = bob.list_subscription_jobs()
+    assert len(jobs) == 1
+    assert jobs[0]["tenant_id"] == bob.tenant_id
+    assert bob_jobs[0]["context"]["user_key"] == "bob-analysis"
+    assert alice.list_subscription_jobs() == []
+
     request = AnalysisRunRequest(
         ticker="BTC",
         asset_type="crypto",
@@ -443,4 +468,11 @@ def test_postgresql_analysis_registry_is_versioned_and_tenant_scoped() -> None:
                 "UPDATE research.recommendation_records "
                 "SET ticker='ETH' WHERE recommendation_id=%s",
                 (recommendation["recommendation_id"],),
+            )
+    with pytest.raises(psycopg.errors.RaiseException, match="immutable"):
+        with psycopg.connect(_psycopg_url()) as connection:
+            connection.execute(
+                "DELETE FROM research.analysis_subscription_jobs "
+                "WHERE job_id=%s",
+                (bob_jobs[0]["job_id"],),
             )

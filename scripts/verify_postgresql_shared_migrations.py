@@ -235,7 +235,7 @@ def main() -> int:
         expected = [
             "data=0005_data",
             "portfolio=0003_portfolio",
-            "research=0006_research",
+            "research=0007_research",
         ]
         if revisions != expected:
             raise SharedMigrationVerificationError(

@@ -76,6 +76,17 @@ trade-plan assumptions, rationale, and delivery state. Current records are a
 query-time projection: a newer record supersedes an older record for the same
 module, asset, and horizon, while expiry prevents stale records from being
 presented as current. PostgreSQL and SQLite use the same contract.
+The additive `0007_research` migration adds structured tenant analysis
+subscriptions and immutable scheduled-job evidence. Selection updates are
+revisioned, disabled subscriptions stop producing jobs without removing prior
+runs or jobs, and each job freezes tenant, user, module version, watchlist
+scope, asset classes, horizons, thresholds, and schedule context.
+
+Rollback disables subscription schedules first, then returns the application
+to the prior image while retaining the additive columns and immutable job
+table. Do not downgrade the research schema or delete job history; use the
+verified pre-migration backup only when a full database restoration is
+required.
 
 The operations implementation is `tools/postgresql-operations/`, exposed
 through the `manage postgres-*` commands. It provides extension-free logical

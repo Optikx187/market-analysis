@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -18,6 +18,7 @@ from app.analysis_modules import (
     AnalysisModuleRegistry,
     AnalysisModuleResult,
     AnalysisRunRequest,
+    AnalysisSubscriptionConfig,
     RecommendationRecord,
 )
 from app.backtest_store import uuid7
@@ -71,6 +72,9 @@ class AnalysisStore:
         prefix = "research." if self.postgresql else ""
         self.definition_table = f"{prefix}analysis_module_definitions"
         self.selection_table = f"{prefix}analysis_module_selections"
+        self.subscription_job_table = (
+            f"{prefix}analysis_subscription_jobs"
+        )
         self.run_table = f"{prefix}analysis_module_runs"
         self.recommendation_table = f"{prefix}recommendation_records"
         validate_schema(self.database_url)
@@ -175,6 +179,8 @@ class AnalysisStore:
                 else int(definition.enabled_by_default)
             ),
             "config_json": "{}",
+            "selection_revision": 1,
+            "next_run_at": None,
             "updated_at": (
                 current if self.postgresql else current.isoformat()
             ),
@@ -185,11 +191,13 @@ class AnalysisStore:
                     f"""
                     INSERT INTO {self.selection_table} (
                         tenant_id, user_key, module_key, module_version,
-                        enabled, config_json, updated_at
+                        enabled, config_json, selection_revision,
+                        next_run_at, updated_at
                     ) VALUES (
                         {self._tenant()}, :user_key, :module_key,
                         :module_version, :enabled,
                         {self._json_cast("config_json")},
+                        :selection_revision, :next_run_at,
                         {self._time("updated_at")}
                     )
                     ON CONFLICT (tenant_id, user_key, module_key) DO NOTHING
@@ -208,13 +216,25 @@ class AnalysisStore:
         now: datetime | None = None,
     ) -> dict[str, object]:
         current = now or datetime.now(timezone.utc)
+        config_value = config or {}
+        schedule = config_value.get("schedule")
+        schedule_enabled = (
+            isinstance(schedule, dict)
+            and bool(schedule.get("enabled"))
+        )
+        next_run_at = current if enabled and schedule_enabled else None
         values = {
             "tenant_id": self.tenant_id,
             "user_key": self.user_key,
             "module_key": module_key,
             "module_version": module_version,
             "enabled": enabled if self.postgresql else int(enabled),
-            "config_json": _json(config or {}),
+            "config_json": _json(config_value),
+            "next_run_at": (
+                next_run_at
+                if self.postgresql
+                else next_run_at.isoformat() if next_run_at else None
+            ),
             "updated_at": (
                 current if self.postgresql else current.isoformat()
             ),
@@ -227,16 +247,37 @@ class AnalysisStore:
                     SET module_version = :module_version,
                         enabled = :enabled,
                         config_json = {self._json_cast("config_json")},
+                        selection_revision = selection_revision + 1,
+                        next_run_at = {self._time("next_run_at")},
                         updated_at = {self._time("updated_at")}
                     WHERE tenant_id = {self._tenant()}
                       AND user_key = :user_key
                       AND module_key = :module_key
+                      AND (
+                          module_version <> :module_version
+                          OR enabled <> :enabled
+                          OR config_json
+                             <> {self._json_cast("config_json")}
+                      )
                     """
                 ),
                 values,
             )
-            if result.rowcount != 1:
-                raise KeyError(module_key)
+            if result.rowcount == 0:
+                exists = connection.execute(
+                    text(
+                        f"""
+                        SELECT 1
+                        FROM {self.selection_table}
+                        WHERE tenant_id = {self._tenant()}
+                          AND user_key = :user_key
+                          AND module_key = :module_key
+                        """
+                    ),
+                    values,
+                ).scalar_one_or_none()
+                if exists is None:
+                    raise KeyError(module_key)
         return self.get_selection(module_key)
 
     def get_selection(self, module_key: str) -> dict[str, object]:
@@ -245,7 +286,8 @@ class AnalysisStore:
                 text(
                     f"""
                     SELECT module_key, module_version, enabled,
-                           config_json, updated_at
+                           config_json, selection_revision, next_run_at,
+                           updated_at
                     FROM {self.selection_table}
                     WHERE tenant_id = {self._tenant()}
                       AND user_key = :user_key
@@ -266,6 +308,12 @@ class AnalysisStore:
             "module_version": str(row["module_version"]),
             "enabled": bool(row["enabled"]),
             "config": config if isinstance(config, dict) else {},
+            "selection_revision": int(row["selection_revision"]),
+            "next_run_at": (
+                str(row["next_run_at"])
+                if row["next_run_at"] is not None
+                else None
+            ),
             "updated_at": str(row["updated_at"]),
         }
 
@@ -275,7 +323,8 @@ class AnalysisStore:
                 text(
                     f"""
                     SELECT d.definition_json, d.definition_sha256,
-                           s.enabled, s.config_json, s.updated_at
+                           s.enabled, s.config_json, s.selection_revision,
+                           s.next_run_at, s.updated_at
                     FROM {self.definition_table} d
                     JOIN {self.selection_table} s
                       ON s.module_key = d.module_key
@@ -304,10 +353,253 @@ class AnalysisStore:
                     ),
                     "enabled": bool(row["enabled"]),
                     "config": config if isinstance(config, dict) else {},
+                    "selection_revision": int(
+                        row["selection_revision"]
+                    ),
+                    "next_run_at": (
+                        str(row["next_run_at"])
+                        if row["next_run_at"] is not None
+                        else None
+                    ),
                     "selection_updated_at": str(row["updated_at"]),
                 }
             )
         return modules
+
+    def enqueue_due_subscriptions(
+        self,
+        *,
+        now: datetime | None = None,
+    ) -> list[dict[str, object]]:
+        current = now or datetime.now(timezone.utc)
+        if current.tzinfo is None:
+            current = current.replace(tzinfo=timezone.utc)
+        current = current.astimezone(timezone.utc)
+        connection = self.engine.connect()
+        jobs: list[dict[str, object]] = []
+        try:
+            if self.postgresql:
+                transaction = connection.begin()
+                lock = " FOR UPDATE SKIP LOCKED"
+            else:
+                connection.exec_driver_sql("BEGIN IMMEDIATE")
+                transaction = None
+                lock = ""
+            rows = connection.execute(
+                text(
+                    f"""
+                    SELECT tenant_id, user_key, module_key, module_version,
+                           selection_revision, config_json, next_run_at
+                    FROM {self.selection_table}
+                    WHERE enabled = {("TRUE" if self.postgresql else "1")}
+                      AND next_run_at IS NOT NULL
+                      AND next_run_at <= {self._time("now")}
+                    ORDER BY next_run_at, tenant_id, user_key, module_key
+                    {lock}
+                    """
+                ),
+                {"now": current if self.postgresql else current.isoformat()},
+            ).mappings().all()
+            for row in rows:
+                config_value = _decoded(row["config_json"])
+                if not isinstance(config_value, dict):
+                    continue
+                try:
+                    config = AnalysisSubscriptionConfig.model_validate(
+                        config_value
+                    )
+                except ValueError:
+                    continue
+                if not config.schedule.enabled:
+                    continue
+                scheduled_for = _as_datetime(row["next_run_at"])
+                revision = int(row["selection_revision"])
+                tenant_id = str(row["tenant_id"])
+                user_key = str(row["user_key"])
+                module_key = str(row["module_key"])
+                module_version = str(row["module_version"])
+                context = {
+                    "tenant_id": tenant_id,
+                    "user_key": user_key,
+                    "module_key": module_key,
+                    "module_version": module_version,
+                    "selection_revision": revision,
+                    "scheduled_for": scheduled_for.isoformat(),
+                    "subscription": config.model_dump(mode="json"),
+                }
+                context_json = _json(context)
+                idempotency_key = (
+                    f"{tenant_id}:{user_key}:{module_key}:"
+                    f"{module_version}:{revision}:"
+                    f"{scheduled_for.isoformat()}"
+                )
+                job_id = str(uuid7())
+                values = {
+                    "job_id": job_id,
+                    "idempotency_key": idempotency_key,
+                    "tenant_id": tenant_id,
+                    "user_key": user_key,
+                    "module_key": module_key,
+                    "module_version": module_version,
+                    "selection_revision": revision,
+                    "scheduled_for": (
+                        scheduled_for
+                        if self.postgresql
+                        else scheduled_for.isoformat()
+                    ),
+                    "context_json": context_json,
+                    "context_sha256": hashlib.sha256(
+                        context_json.encode()
+                    ).hexdigest(),
+                    "created_at": (
+                        current
+                        if self.postgresql
+                        else current.isoformat()
+                    ),
+                }
+                insert = (
+                    f"""
+                    INSERT INTO {self.subscription_job_table} (
+                        job_id, idempotency_key, tenant_id, user_key,
+                        module_key, module_version, selection_revision,
+                        scheduled_for, context_json, context_sha256,
+                        created_at
+                    ) VALUES (
+                        CAST(:job_id AS UUID), :idempotency_key,
+                        CAST(:tenant_id AS UUID), :user_key, :module_key,
+                        :module_version, :selection_revision,
+                        {self._time("scheduled_for")},
+                        {self._json_cast("context_json")},
+                        :context_sha256, {self._time("created_at")}
+                    )
+                    ON CONFLICT (idempotency_key) DO NOTHING
+                    """
+                    if self.postgresql
+                    else f"""
+                    INSERT OR IGNORE INTO {self.subscription_job_table} (
+                        job_id, idempotency_key, tenant_id, user_key,
+                        module_key, module_version, selection_revision,
+                        scheduled_for, context_json, context_sha256,
+                        created_at
+                    ) VALUES (
+                        :job_id, :idempotency_key, :tenant_id, :user_key,
+                        :module_key, :module_version, :selection_revision,
+                        :scheduled_for, :context_json, :context_sha256,
+                        :created_at
+                    )
+                    """
+                )
+                result = connection.execute(text(insert), values)
+                if result.rowcount == 1:
+                    jobs.append(
+                        {
+                            "job_id": job_id,
+                            "idempotency_key": idempotency_key,
+                            **context,
+                            "context_sha256": values["context_sha256"],
+                            "created_at": current.isoformat(),
+                        }
+                    )
+                cadence = timedelta(
+                    minutes=config.schedule.cadence_minutes
+                )
+                next_run = scheduled_for + cadence
+                while next_run <= current:
+                    next_run += cadence
+                connection.execute(
+                    text(
+                        f"""
+                        UPDATE {self.selection_table}
+                        SET next_run_at = {self._time("next_run_at")},
+                            updated_at = {self._time("updated_at")}
+                        WHERE tenant_id = {self._tenant()}
+                          AND user_key = :user_key
+                          AND module_key = :module_key
+                          AND selection_revision = :selection_revision
+                        """
+                    ),
+                    {
+                        "tenant_id": tenant_id,
+                        "user_key": user_key,
+                        "module_key": module_key,
+                        "selection_revision": revision,
+                        "next_run_at": (
+                            next_run
+                            if self.postgresql
+                            else next_run.isoformat()
+                        ),
+                        "updated_at": (
+                            current
+                            if self.postgresql
+                            else current.isoformat()
+                        ),
+                    },
+                )
+            if transaction:
+                transaction.commit()
+            else:
+                connection.commit()
+        except Exception:
+            if connection.in_transaction():
+                connection.rollback()
+            raise
+        finally:
+            connection.close()
+        return jobs
+
+    def list_subscription_jobs(
+        self,
+        *,
+        limit: int = 100,
+    ) -> list[dict[str, object]]:
+        bounded_limit = max(1, min(limit, 500))
+        with self.engine.connect() as connection:
+            rows = connection.execute(
+                text(
+                    f"""
+                    SELECT job_id, idempotency_key, module_key,
+                           module_version, selection_revision,
+                           scheduled_for, context_json, context_sha256,
+                           created_at
+                    FROM {self.subscription_job_table}
+                    WHERE tenant_id = {self._tenant()}
+                      AND user_key = :user_key
+                    ORDER BY scheduled_for DESC, created_at DESC
+                    LIMIT :limit
+                    """
+                ),
+                {
+                    "tenant_id": self.tenant_id,
+                    "user_key": self.user_key,
+                    "limit": bounded_limit,
+                },
+            ).mappings().all()
+        jobs = []
+        for row in rows:
+            context = _decoded(row["context_json"])
+            if not isinstance(context, dict):
+                raise ValueError("Analysis subscription job is invalid")
+            digest = str(row["context_sha256"])
+            if hashlib.sha256(_json(context).encode()).hexdigest() != digest:
+                raise ValueError(
+                    "Analysis subscription job digest mismatch"
+                )
+            jobs.append(
+                {
+                    "job_id": str(row["job_id"]),
+                    "idempotency_key": str(row["idempotency_key"]),
+                    "module_key": str(row["module_key"]),
+                    "module_version": str(row["module_version"]),
+                    "selection_revision": int(
+                        row["selection_revision"]
+                    ),
+                    "scheduled_for": str(row["scheduled_for"]),
+                    "context": context,
+                    "context_sha256": digest,
+                    "created_at": str(row["created_at"]),
+                }
+            )
+        return jobs
 
     def save_run(
         self,

@@ -29,6 +29,7 @@ import HelpPanel from "@/components/HelpPanel";
 import GettingStartedPanel from "@/components/GettingStartedPanel";
 import DashboardWidget from "@/components/DashboardWidget";
 import ScannerPanel from "@/components/ScannerPanel";
+import AnalysisModulesPanel from "@/components/AnalysisModulesPanel";
 import PriceAlertsPanel from "@/components/PriceAlertsPanel";
 import HistoricalChart from "@/components/HistoricalChart";
 import AttributionPanel from "@/components/AttributionPanel";
@@ -60,6 +61,7 @@ type Tab =
   | "live"
   | "trades"
   | "performance"
+  | "analysis"
   | "scanner"
   | "price-alerts"
   | "chart"
@@ -72,6 +74,7 @@ const TAB_ORDER: Tab[] = [
   "live",
   "trades",
   "performance",
+  "analysis",
   "scanner",
   "price-alerts",
   "chart",
@@ -85,6 +88,7 @@ const TAB_ICONS: Record<Tab, LucideIcon> = {
   live: CircleDollarSign,
   trades: CandlestickChart,
   performance: ChartNoAxesCombined,
+  analysis: Sparkles,
   scanner: ScanSearch,
   "price-alerts": Radar,
   chart: LineChart,
@@ -288,6 +292,7 @@ function App() {
     live: "Live Trading",
     trades: "Trades",
     performance: "Performance",
+    analysis: "Analysis",
     scanner: "Scanner",
     "price-alerts": "Price Alerts",
     chart: "Chart",
@@ -458,6 +463,12 @@ function App() {
               <TradesPanel focus={focus ?? undefined} onClearFocus={() => setFocus(null)} />
             )}
             {tab === "performance" && <AttributionPanel />}
+            {tab === "analysis" && (
+              <AnalysisModulesPanel
+                organizationId={activeOrganizationId}
+                canManage={activeOrganization?.permissions.includes("analysis.run") ?? false}
+              />
+            )}
             {tab === "scanner" && (
               <ScannerPanel
                 focus={focus ?? undefined}

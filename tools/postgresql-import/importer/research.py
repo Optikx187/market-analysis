@@ -61,6 +61,18 @@ def _preserved_uuid(value: object) -> str | None:
         return None
 
 
+def _tenant(target: Target, row: dict[str, object]) -> str:
+    source_tenant = row.get("tenant_id")
+    if source_tenant in {None, ""}:
+        return target.tenant_id
+    imported_organization = target.lookup_mapping(
+        "portfolio",
+        "organizations",
+        source_tenant,
+    )
+    return imported_organization or target.tenant_id
+
+
 def _source_artifact(
     reference: dict[str, object],
     source_root: Path,
@@ -559,9 +571,11 @@ def import_research(
             "module_version",
             "enabled",
             "config_json",
+            "selection_revision",
+            "next_run_at",
         ),
         transform=lambda row: {
-            "tenant_id": target.tenant_id,
+            "tenant_id": _tenant(target, row),
             "user_key": _user(target, row, user_map),
             "module_key": str(row["module_key"]),
             "module_version": str(row["module_version"]),
@@ -570,8 +584,75 @@ def import_research(
                 row["config_json"],
                 "config_json",
             ),
+            "selection_revision": int(row["selection_revision"]),
+            "next_run_at": (
+                _time(row["next_run_at"])
+                if row.get("next_run_at")
+                else None
+            ),
             "updated_at": _time(row["updated_at"]),
         },
+    )
+
+    def analysis_subscription_job(
+        row: dict[str, object],
+    ) -> dict[str, object]:
+        job_id = _uuid(row["job_id"])
+        user_key = _user(target, row, user_map)
+        tenant_id = _tenant(target, row)
+        context = scanner_json_object(
+            row["context_json"],
+            "context_json",
+        )
+        if str(context.get("tenant_id")) != str(row.get("tenant_id")):
+            raise ValueError(
+                "analysis subscription job context tenant does not match "
+                "its source row"
+            )
+        context["tenant_id"] = tenant_id
+        context["user_key"] = user_key
+        target.mapping(
+            source_store="research",
+            source_table="analysis_subscription_jobs",
+            source_key=source_key(job_id),
+            source_row_checksum=checksum(row),
+            target_schema="research",
+            target_table="analysis_subscription_jobs",
+            preserve_uuid=job_id,
+        )
+        return {
+            "job_id": job_id,
+            "idempotency_key": (
+                f"import:{tenant_id}:{user_key}:"
+                f"{row['idempotency_key']}"
+            ),
+            "tenant_id": tenant_id,
+            "user_key": user_key,
+            "module_key": str(row["module_key"]),
+            "module_version": str(row["module_version"]),
+            "selection_revision": int(row["selection_revision"]),
+            "scheduled_for": _time(row["scheduled_for"]),
+            "context_json": context,
+            "context_sha256": checksum(context),
+            "created_at": _time(row["created_at"]),
+        }
+
+    _import_table(
+        source,
+        target,
+        report,
+        table="analysis_subscription_jobs",
+        conflict_columns=("job_id",),
+        compare_columns=(
+            "tenant_id",
+            "user_key",
+            "module_key",
+            "module_version",
+            "selection_revision",
+            "context_json",
+            "context_sha256",
+        ),
+        transform=analysis_subscription_job,
     )
 
     def analysis_run(row: dict[str, object]) -> dict[str, object]:
@@ -589,7 +670,7 @@ def import_research(
         event_value = row.get("normalized_event_json")
         return {
             "run_id": run_id,
-            "tenant_id": target.tenant_id,
+            "tenant_id": _tenant(target, row),
             "user_key": _user(target, row, user_map),
             "module_key": str(row["module_key"]),
             "module_version": str(row["module_version"]),
@@ -652,6 +733,7 @@ def import_research(
         recommendation_id = _uuid(row["recommendation_id"])
         run_id = _uuid(row["run_id"])
         user_key = _user(target, row, user_map)
+        tenant_id = _tenant(target, row)
         record = scanner_json_object(
             row["record_json"],
             "record_json",
@@ -659,7 +741,7 @@ def import_research(
         record["recommendation_id"] = recommendation_id
         record["run_id"] = run_id
         record["audience"] = {
-            "tenant_id": target.tenant_id,
+            "tenant_id": tenant_id,
             "user_key": user_key,
         }
         target.mapping(
@@ -674,7 +756,7 @@ def import_research(
         return {
             "recommendation_id": recommendation_id,
             "run_id": run_id,
-            "tenant_id": target.tenant_id,
+            "tenant_id": tenant_id,
             "user_key": user_key,
             "module_key": str(row["module_key"]),
             "module_version": str(row["module_version"]),

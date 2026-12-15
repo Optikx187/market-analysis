@@ -21,11 +21,17 @@ from pydantic import BaseModel, Field
 
 from app.analysis_modules import (
     AnalysisContext,
+    AnalysisModuleDefinition,
     AnalysisModuleRegistry,
     AnalysisRunRequest,
+    AnalysisSubscriptionConfig,
     default_analysis_registry,
 )
 from app.analysis_store import AnalysisStore
+from app.analysis_subscriptions import (
+    AnalysisEntitlementPolicy,
+    PermissiveAnalysisEntitlementPolicy,
+)
 from app.backtest_store import BacktestStore
 from app.backtesting import (
     ExecutionCosts,
@@ -80,6 +86,9 @@ _scanner_store: ScannerStore | None = None
 _schedule_stores: dict[str, ScannerStore] | None = None
 _analysis_store: AnalysisStore | None = None
 _analysis_registry: AnalysisModuleRegistry | None = None
+_analysis_entitlement_policy: AnalysisEntitlementPolicy = (
+    PermissiveAnalysisEntitlementPolicy()
+)
 
 
 def _get_backtest_store() -> BacktestStore:
@@ -299,7 +308,10 @@ class AnalyzeRequest(BaseModel):
 
 class AnalysisSelectionUpdate(BaseModel):
     enabled: bool
-    config: dict[str, object] = Field(default_factory=dict)
+    module_version: str | None = None
+    config: AnalysisSubscriptionConfig = Field(
+        default_factory=AnalysisSubscriptionConfig
+    )
 
 
 class DataQualityResponse(BaseModel):
@@ -526,6 +538,32 @@ def _scanner_store_for_audience(
         market_hours_only=settings.MARKET_HOURS_ONLY,
     )
     return store
+
+
+def _analysis_store_for_audience(
+    audience: AnalysisAudience,
+) -> AnalysisStore:
+    if audience == _configured_analysis_audience():
+        store = _get_analysis_store()
+    else:
+        store = AnalysisStore(
+            settings.research_database_url,
+            tenant_id=audience.tenant_id,
+            user_key=audience.user_key,
+        )
+    store.sync_registry(_get_analysis_registry())
+    return store
+
+
+def _analysis_module_permitted(
+    audience: AnalysisAudience,
+    definition: AnalysisModuleDefinition,
+) -> bool:
+    return _analysis_entitlement_policy.permits(
+        tenant_id=audience.tenant_id,
+        user_key=audience.user_key,
+        definition=definition,
+    )
 
 
 def _public_scanner_status(
@@ -1381,9 +1419,20 @@ async def analyze(req: AnalyzeRequest):
 @app.get("/api/analysis/modules")
 async def list_analysis_modules():
     registry = _get_analysis_registry()
-    store = _get_analysis_store()
-    store.sync_registry(registry)
-    return {"modules": store.list_modules()}
+    audience = await _resolve_analysis_audience()
+    store = _analysis_store_for_audience(audience)
+    modules = [
+        module
+        for module in store.list_modules()
+        if _analysis_module_permitted(
+            audience,
+            registry.get(
+                str(module["module_key"]),
+                str(module["module_version"]),
+            ).definition,
+        )
+    ]
+    return {"modules": modules}
 
 
 @app.post("/api/analysis/modules/{module_key}/selection")
@@ -1392,15 +1441,40 @@ async def update_analysis_module_selection(
     update: AnalysisSelectionUpdate,
 ):
     registry = _get_analysis_registry()
+    audience = await _resolve_analysis_audience("analysis.run")
+    store = _analysis_store_for_audience(audience)
     try:
-        module = registry.get(module_key)
+        selection = store.get_selection(module_key)
+        module_version = (
+            update.module_version
+            or str(selection["module_version"])
+        )
+        module = registry.get(module_key, module_version)
     except KeyError as error:
         raise HTTPException(404, "Analysis module not found") from error
-    return _get_analysis_store().set_selection(
+    if not _analysis_module_permitted(audience, module.definition):
+        raise HTTPException(403, "Analysis module is not permitted")
+    try:
+        update.config.validate_for(module.definition)
+        if update.enabled:
+            enabled_module_keys = {
+                str(candidate["module_key"])
+                for candidate in store.list_modules()
+                if candidate["enabled"]
+            }
+            _analysis_entitlement_policy.validate_enable(
+                tenant_id=audience.tenant_id,
+                user_key=audience.user_key,
+                definition=module.definition,
+                enabled_module_keys=enabled_module_keys,
+            )
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+    return store.set_selection(
         module_key,
         module.definition.module_version,
         enabled=update.enabled,
-        config=update.config,
+        config=update.config.model_dump(mode="json"),
     )
 
 
@@ -1410,7 +1484,8 @@ async def run_analysis_module(
     request: AnalysisRunRequest,
 ):
     registry = _get_analysis_registry()
-    store = _get_analysis_store()
+    audience = await _resolve_analysis_audience("analysis.run")
+    store = _analysis_store_for_audience(audience)
     try:
         selection = store.get_selection(module_key)
         module = registry.get(
@@ -1419,14 +1494,50 @@ async def run_analysis_module(
         )
     except KeyError as error:
         raise HTTPException(404, "Analysis module not found") from error
+    if not _analysis_module_permitted(audience, module.definition):
+        raise HTTPException(403, "Analysis module is not permitted")
     if not selection["enabled"]:
         raise HTTPException(409, "Analysis module is disabled")
     definition = module.definition
+    try:
+        subscription = AnalysisSubscriptionConfig.model_validate(
+            selection["config"]
+        )
+        subscription.validate_for(definition)
+    except ValueError as error:
+        raise HTTPException(
+            409,
+            "Analysis subscription configuration is invalid",
+        ) from error
     if request.asset_type not in definition.supported_asset_types:
         raise HTTPException(422, "Asset type is not supported by this module")
     if request.horizon not in definition.supported_horizons:
         raise HTTPException(422, "Horizon is not supported by this module")
+    if (
+        subscription.asset_types
+        and request.asset_type not in subscription.asset_types
+    ):
+        raise HTTPException(
+            422,
+            "Asset type is outside the subscription scope",
+        )
+    if (
+        subscription.horizons
+        and request.horizon not in subscription.horizons
+    ):
+        raise HTTPException(
+            422,
+            "Horizon is outside the subscription scope",
+        )
     normalized = request.ticker.strip().upper()
+    if (
+        subscription.watchlist.mode == "tickers"
+        and normalized not in subscription.watchlist.tickers
+    ):
+        raise HTTPException(
+            422,
+            "Ticker is outside the subscription scope",
+        )
     request = request.model_copy(update={"ticker": normalized})
     quality = await _require_eligible_data(normalized)
     required_intervals = [
@@ -1493,10 +1604,21 @@ async def run_analysis_module(
 
 @app.get("/api/analysis/runs/{run_id}")
 async def get_analysis_module_run(run_id: str):
+    audience = await _resolve_analysis_audience()
     try:
-        return _get_analysis_store().get_run(run_id)
+        return _analysis_store_for_audience(audience).get_run(run_id)
     except (KeyError, ValueError) as error:
         raise HTTPException(404, "Analysis run not found") from error
+
+
+@app.get("/api/analysis/subscription-jobs")
+async def list_analysis_subscription_jobs(limit: int = 100):
+    audience = await _resolve_analysis_audience()
+    return {
+        "jobs": _analysis_store_for_audience(
+            audience
+        ).list_subscription_jobs(limit=limit)
+    }
 
 
 @app.get("/api/recommendations")
@@ -1505,8 +1627,11 @@ async def list_recommendations(
     horizon: str | None = None,
     current_only: bool = True,
 ):
+    audience = await _resolve_analysis_audience()
     return {
-        "recommendations": _get_analysis_store().list_recommendations(
+        "recommendations": _analysis_store_for_audience(
+            audience
+        ).list_recommendations(
             ticker=ticker,
             horizon=horizon,
             current_only=current_only,
@@ -1516,8 +1641,9 @@ async def list_recommendations(
 
 @app.get("/api/recommendations/{recommendation_id}")
 async def get_recommendation(recommendation_id: str):
+    audience = await _resolve_analysis_audience()
     try:
-        return _get_analysis_store().get_recommendation(
+        return _analysis_store_for_audience(audience).get_recommendation(
             recommendation_id
         )
     except (KeyError, ValueError) as error:
