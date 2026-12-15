@@ -11,7 +11,13 @@ from typing import Literal, Protocol
 
 import exchange_calendars
 import pandas as pd
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_validator,
+)
 
 from app.regimes import (
     classify_regime,
@@ -74,6 +80,90 @@ class AnalysisRunRequest(BaseModel):
     timeframes: list[str] = Field(
         default_factory=lambda: ["1d", "4h", "1h"]
     )
+
+
+class AnalysisScheduleConfig(BaseModel):
+    enabled: bool = False
+    cadence_minutes: int = Field(default=60, ge=5, le=10_080)
+
+
+class AnalysisWatchlistScope(BaseModel):
+    mode: Literal["all", "tickers"] = "all"
+    tickers: list[str] = Field(default_factory=list, max_length=250)
+
+    @field_validator("tickers")
+    @classmethod
+    def normalize_tickers(cls, values: list[str]) -> list[str]:
+        normalized = list(
+            dict.fromkeys(value.strip().upper() for value in values)
+        )
+        if any(not value or len(value) > 30 for value in normalized):
+            raise ValueError("watchlist tickers must be 1-30 characters")
+        return normalized
+
+    @model_validator(mode="after")
+    def validate_scope(self) -> "AnalysisWatchlistScope":
+        if self.mode == "all" and self.tickers:
+            raise ValueError("all-watchlist scope cannot include tickers")
+        if self.mode == "tickers" and not self.tickers:
+            raise ValueError("ticker scope requires at least one ticker")
+        return self
+
+
+class AnalysisSubscriptionConfig(BaseModel):
+    schedule: AnalysisScheduleConfig = Field(
+        default_factory=AnalysisScheduleConfig
+    )
+    watchlist: AnalysisWatchlistScope = Field(
+        default_factory=AnalysisWatchlistScope
+    )
+    asset_types: list[str] = Field(default_factory=list)
+    horizons: list[str] = Field(default_factory=list)
+    thresholds: dict[str, float] = Field(default_factory=dict)
+
+    @field_validator("asset_types", "horizons")
+    @classmethod
+    def unique_values(cls, values: list[str]) -> list[str]:
+        normalized = list(dict.fromkeys(value.strip() for value in values))
+        if any(not value for value in normalized):
+            raise ValueError("subscription values must not be blank")
+        return normalized
+
+    @field_validator("thresholds")
+    @classmethod
+    def validate_thresholds(
+        cls,
+        values: dict[str, float],
+    ) -> dict[str, float]:
+        for name, value in values.items():
+            if not re.fullmatch(r"^[a-z][a-z0-9_]{1,63}$", name):
+                raise ValueError(
+                    "threshold names must be lowercase snake_case"
+                )
+            if not math.isfinite(value):
+                raise ValueError("threshold values must be finite")
+        return values
+
+    def validate_for(
+        self,
+        definition: "AnalysisModuleDefinition",
+    ) -> None:
+        unsupported_assets = set(self.asset_types).difference(
+            definition.supported_asset_types
+        )
+        if unsupported_assets:
+            raise ValueError(
+                "Unsupported subscription asset types: "
+                + ", ".join(sorted(unsupported_assets))
+            )
+        unsupported_horizons = set(self.horizons).difference(
+            definition.supported_horizons
+        )
+        if unsupported_horizons:
+            raise ValueError(
+                "Unsupported subscription horizons: "
+                + ", ".join(sorted(unsupported_horizons))
+            )
 
 
 class AnalysisEvidence(BaseModel):

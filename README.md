@@ -494,11 +494,14 @@ The quant engine exposes a local, versioned analysis registry:
   supported assets/horizons, freshness requirements, versions, and the
   current user selection;
 - `POST /api/analysis/modules/{module_key}/selection` enables/disables a
-  module and stores user configuration;
+  permitted module and stores a revisioned tenant/user schedule, watchlist
+  scope, asset classes, horizons, and thresholds;
 - `POST /api/analysis/modules/{module_key}/run` validates required data,
   executes the selected version, and persists research evidence, lineage,
   expiry, and a versioned recommendation envelope;
-- `GET /api/analysis/runs/{run_id}` retrieves the immutable result.
+- `GET /api/analysis/runs/{run_id}` retrieves the immutable result;
+- `GET /api/analysis/subscription-jobs` lists immutable scheduled-job
+  context for the active tenant/user;
 - `GET /api/recommendations` returns current records by default and supports
   ticker/horizon filters or full immutable history;
 - `GET /api/recommendations/{recommendation_id}` returns one record with its
@@ -512,7 +515,11 @@ invalidation, evidence, regime, portfolio impact, rationale, and an unrouted
 delivery state. Parity tests prevent silent financial changes. Analysis
 modules do not import notification or broker code. Their normalized events
 are research-only until separate portfolio risk and execution gates approve
-an action.
+an action. The local scanner worker only materializes due subscription jobs;
+future broker consumers can process those explicit tenant/module/version
+facts without coupling module selection to notification delivery. Disabling
+a subscription clears its next-run state without deleting prior jobs, runs,
+or recommendations.
 
 The shared
 [versioned event contract](docs/architecture/events/README.md) defines

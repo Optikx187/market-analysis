@@ -559,6 +559,8 @@ def import_research(
             "module_version",
             "enabled",
             "config_json",
+            "selection_revision",
+            "next_run_at",
         ),
         transform=lambda row: {
             "tenant_id": target.tenant_id,
@@ -570,8 +572,69 @@ def import_research(
                 row["config_json"],
                 "config_json",
             ),
+            "selection_revision": int(row["selection_revision"]),
+            "next_run_at": (
+                _time(row["next_run_at"])
+                if row.get("next_run_at")
+                else None
+            ),
             "updated_at": _time(row["updated_at"]),
         },
+    )
+
+    def analysis_subscription_job(
+        row: dict[str, object],
+    ) -> dict[str, object]:
+        job_id = _uuid(row["job_id"])
+        user_key = _user(target, row, user_map)
+        context = scanner_json_object(
+            row["context_json"],
+            "context_json",
+        )
+        context["tenant_id"] = target.tenant_id
+        context["user_key"] = user_key
+        target.mapping(
+            source_store="research",
+            source_table="analysis_subscription_jobs",
+            source_key=source_key(job_id),
+            source_row_checksum=checksum(row),
+            target_schema="research",
+            target_table="analysis_subscription_jobs",
+            preserve_uuid=job_id,
+        )
+        return {
+            "job_id": job_id,
+            "idempotency_key": (
+                f"import:{target.tenant_id}:{user_key}:"
+                f"{row['idempotency_key']}"
+            ),
+            "tenant_id": target.tenant_id,
+            "user_key": user_key,
+            "module_key": str(row["module_key"]),
+            "module_version": str(row["module_version"]),
+            "selection_revision": int(row["selection_revision"]),
+            "scheduled_for": _time(row["scheduled_for"]),
+            "context_json": context,
+            "context_sha256": checksum(context),
+            "created_at": _time(row["created_at"]),
+        }
+
+    _import_table(
+        source,
+        target,
+        report,
+        table="analysis_subscription_jobs",
+        conflict_columns=("job_id",),
+        compare_columns=(
+            "tenant_id",
+            "user_key",
+            "module_key",
+            "module_version",
+            "selection_revision",
+            "context_json",
+            "context_sha256",
+        ),
+        transform=analysis_subscription_job,
     )
 
     def analysis_run(row: dict[str, object]) -> dict[str, object]:

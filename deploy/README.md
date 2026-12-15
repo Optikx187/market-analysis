@@ -68,6 +68,13 @@ target tenant and user. To roll back to code expecting `0005_research`, stop
 quant/scanner processes and restore the verified pre-migration research
 backup; do not delete recommendation evidence or stamp the schema backward.
 
+The additive `0007_research` migration adds revisioned tenant analysis
+subscriptions and immutable scheduled-job context. Disable subscription
+schedules before rolling application containers back. Older code can leave
+the additive columns and table in place; do not delete job history or stamp
+the research schema backward. Use the verified pre-migration backup only for
+a full research-database restoration.
+
 For a fresh deployment, initialize `.env`, start PostgreSQL, build the service
 images, and apply every service-owned migration before starting the PostgreSQL
 overlay:

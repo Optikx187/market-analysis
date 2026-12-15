@@ -10,6 +10,8 @@ from alembic import command
 from alembic.config import Config
 
 from app import main, scanner_worker, scanner_worker_healthcheck
+from app.analysis_modules import AnalysisSubscriptionConfig
+from app.analysis_store import AnalysisStore
 from app.config import settings
 from app.market_calendar import schedule_definitions
 from app.scanner_store import ScannerStore
@@ -67,6 +69,60 @@ def test_worker_completes_one_durable_run(
     assert persisted["status"] == "completed"
     assert persisted["result"]["signals_found"] == 1
     run_scan.assert_awaited_once()
+
+
+def test_worker_schedules_explicit_analysis_subscription_jobs(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    scanner = migrated_store(tmp_path)
+    analysis = AnalysisStore(
+        scanner.database_url,
+        tenant_id="11111111-1111-4111-8111-111111111111",
+        user_key="alice",
+    )
+    registry = main.default_analysis_registry()
+    analysis.sync_registry(registry)
+    definition = registry.get("current-signal-analysis").definition
+    now = datetime.fromisoformat("2027-01-01T00:00:00+00:00")
+    analysis.set_selection(
+        definition.module_key,
+        definition.module_version,
+        enabled=True,
+        config=AnalysisSubscriptionConfig.model_validate(
+            {
+                "schedule": {
+                    "enabled": True,
+                    "cadence_minutes": 60,
+                },
+                "asset_types": ["stock"],
+                "horizons": ["swing"],
+            }
+        ).model_dump(mode="json"),
+        now=now,
+    )
+    monkeypatch.setattr(
+        scanner_worker,
+        "_get_analysis_store",
+        lambda: analysis,
+    )
+    monkeypatch.setattr(
+        scanner_worker,
+        "_get_analysis_registry",
+        lambda: registry,
+    )
+
+    assert scanner_worker.enqueue_analysis_subscription_jobs(
+        now=now
+    ) == 1
+    assert scanner_worker.enqueue_analysis_subscription_jobs(
+        now=now
+    ) == 0
+    job = analysis.list_subscription_jobs()[0]
+    assert job["context"]["tenant_id"] == analysis.tenant_id
+    assert job["context"]["user_key"] == analysis.user_key
+    assert job["context"]["module_key"] == definition.module_key
+    assert job["context"]["module_version"] == definition.module_version
 
 
 def test_worker_failure_is_retryable(

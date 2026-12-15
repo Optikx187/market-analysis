@@ -14,6 +14,8 @@ from zoneinfo import ZoneInfo
 
 from app.config import settings
 from app.main import (
+    _get_analysis_registry,
+    _get_analysis_store,
     _get_scanner_store,
     _run_leased_scan,
     initialize_scanner_stores,
@@ -64,6 +66,27 @@ def _touch_worker(
             "Scanner worker heartbeat update failed for %s",
             worker_id,
         )
+
+
+def enqueue_analysis_subscription_jobs(
+    *,
+    now: datetime | None = None,
+) -> int:
+    store = _get_analysis_store()
+    store.sync_registry(_get_analysis_registry())
+    jobs = store.enqueue_due_subscriptions(now=now)
+    for job in jobs:
+        _log_event(
+            "analysis_subscription_job_enqueued",
+            correlation_id=job["job_id"],
+            tenant_id=job["tenant_id"],
+            user_key=job["user_key"],
+            module_key=job["module_key"],
+            module_version=job["module_version"],
+            selection_revision=job["selection_revision"],
+            scheduled_for=job["scheduled_for"],
+        )
+    return len(jobs)
 
 
 async def _run_claimed(
@@ -236,6 +259,12 @@ async def run_worker() -> None:
     try:
         while True:
             worked = False
+            try:
+                enqueue_analysis_subscription_jobs()
+            except Exception:
+                logger.exception(
+                    "Analysis subscription scheduling failed"
+                )
             try:
                 worked = await run_once(
                     manual_store,

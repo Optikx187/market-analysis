@@ -1432,6 +1432,51 @@ export interface OpportunityActionPayload {
 export const updateOpportunityAction = (opportunityId: string, payload: OpportunityActionPayload) =>
   api.post<Opportunity>(`/opportunities/${encodeURIComponent(opportunityId)}/action`, payload).then((r) => r.data);
 
+export interface AnalysisSubscriptionConfig {
+  schedule: {
+    enabled: boolean;
+    cadence_minutes: number;
+  };
+  watchlist: {
+    mode: "all" | "tickers";
+    tickers: string[];
+  };
+  asset_types: string[];
+  horizons: string[];
+  thresholds: Record<string, number>;
+}
+
+export interface AnalysisModuleSubscription {
+  module_key: string;
+  module_version: string;
+  display_name: string;
+  description: string;
+  supported_asset_types: string[];
+  supported_horizons: string[];
+  enabled: boolean;
+  config: Partial<AnalysisSubscriptionConfig>;
+  selection_revision: number;
+  next_run_at: string | null;
+  selection_updated_at: string;
+}
+
+export const fetchAnalysisModules = () =>
+  api.get<{ modules: AnalysisModuleSubscription[] }>("/analysis/modules")
+    .then((r) => r.data.modules);
+
+export const updateAnalysisModuleSubscription = (
+  moduleKey: string,
+  payload: {
+    enabled: boolean;
+    module_version?: string;
+    config: AnalysisSubscriptionConfig;
+  },
+) =>
+  api.post<AnalysisModuleSubscription>(
+    `/analysis/modules/${encodeURIComponent(moduleKey)}/selection`,
+    payload,
+  ).then((r) => r.data);
+
 // Phase 2: Dashboard Summary
 export interface DashboardSummary {
   balance: number;

@@ -281,7 +281,55 @@ def seed_research(root: Path) -> None:
             "module_version": "1.1.0",
             "enabled": 1,
             "config_json": "{}",
+            "selection_revision": 1,
+            "next_run_at": None,
             "updated_at": "2026-01-04T15:00:00+00:00",
+        },
+    )
+    subscription_job_id = "32323232-3232-4232-8232-323232323232"
+    subscription_context = {
+        "tenant_id": TENANT_ID,
+        "user_key": "alice",
+        "module_key": "current-signal-analysis",
+        "module_version": "1.1.0",
+        "selection_revision": 1,
+        "scheduled_for": "2026-01-04T15:00:00+00:00",
+        "subscription": {
+            "schedule": {
+                "enabled": True,
+                "cadence_minutes": 60,
+            },
+            "watchlist": {"mode": "all", "tickers": []},
+            "asset_types": ["stock"],
+            "horizons": ["swing"],
+            "thresholds": {},
+        },
+    }
+    insert(
+        connection,
+        "analysis_subscription_jobs",
+        {
+            "job_id": subscription_job_id,
+            "idempotency_key": "fixture-analysis-subscription-job",
+            "tenant_id": TENANT_ID,
+            "user_key": "alice",
+            "module_key": "current-signal-analysis",
+            "module_version": "1.1.0",
+            "selection_revision": 1,
+            "scheduled_for": "2026-01-04T15:00:00+00:00",
+            "context_json": json.dumps(
+                subscription_context,
+                sort_keys=True,
+                separators=(",", ":"),
+            ),
+            "context_sha256": hashlib.sha256(
+                json.dumps(
+                    subscription_context,
+                    sort_keys=True,
+                    separators=(",", ":"),
+                ).encode()
+            ).hexdigest(),
+            "created_at": "2026-01-04T15:00:00+00:00",
         },
     )
     analysis_run_id = "33333333-3333-4333-8333-333333333333"

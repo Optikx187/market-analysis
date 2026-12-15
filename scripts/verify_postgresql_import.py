@@ -617,6 +617,32 @@ def main() -> int:
             psql(
                 postgres,
                 "import_test",
+                "SELECT selection_revision || '|' || "
+                "(next_run_at IS NULL) "
+                "FROM research.analysis_module_selections",
+            ),
+            "1|true",
+            "analysis subscription selection reconciliation",
+        )
+        assert_equal(
+            psql(
+                postgres,
+                "import_test",
+                "SELECT user_key || '|' || "
+                "(context_json->>'user_key') || '|' || "
+                "tenant_id::text || '|' || "
+                "(context_json->>'tenant_id') || '|' || "
+                "(context_json->>'module_version') "
+                "FROM research.analysis_subscription_jobs",
+            ),
+            "alice|alice|00000000-0000-7000-8000-000000000001|"
+            "00000000-0000-7000-8000-000000000001|1.1.0",
+            "analysis subscription job reconciliation",
+        )
+        assert_equal(
+            psql(
+                postgres,
+                "import_test",
                 "SELECT user_key || '|' || "
                 "(record_json #>> '{audience,user_key}') || '|' || "
                 "tenant_id::text || '|' || "
@@ -702,7 +728,8 @@ def main() -> int:
             "PostgreSQL import verification passed: dry-run decisions, "
             "read-only sources, interrupted resume, repeated idempotency, "
             "duplicate conflicts, exact finance, artifacts, durable scanner "
-            "state, immutable recommendations, and fail-closed live controls."
+            "state, tenant analysis subscriptions, immutable "
+            "recommendations, and fail-closed live controls."
         )
         return 0
     except (OSError, VerificationError) as error:

@@ -22,10 +22,12 @@ from app.analysis_modules import (
     AnalysisModuleDefinition,
     AnalysisModuleResult,
     AnalysisRunRequest,
+    AnalysisSubscriptionConfig,
     CurrentSignalAnalysisModule,
     NormalizedAnalysisEvent,
     default_analysis_registry,
 )
+from app.analysis_subscriptions import PermissiveAnalysisEntitlementPolicy
 from app.analysis_store import AnalysisStore
 from app.config import settings
 from app.main import DataQualityResponse
@@ -269,14 +271,15 @@ def test_store_persists_immutable_definition_selection_and_result(
         store.database_url,
         user_key="analysis-tester",
     )
-    assert restarted.get_selection(definition.module_key) == {
+    restarted_selection = restarted.get_selection(definition.module_key)
+    assert restarted_selection == {
         "module_key": definition.module_key,
         "module_version": definition.module_version,
         "enabled": False,
         "config": {"cadence_minutes": 30},
-        "updated_at": restarted.get_selection(definition.module_key)[
-            "updated_at"
-        ],
+        "selection_revision": 2,
+        "next_run_at": None,
+        "updated_at": restarted_selection["updated_at"],
     }
 
     request = AnalysisRunRequest(
@@ -336,6 +339,192 @@ def test_store_persists_immutable_definition_selection_and_result(
         store.get_run("not-a-uuid")
     with pytest.raises(KeyError):
         store.get_run("00000000-0000-0000-0000-000000000000")
+
+
+def test_subscription_schedule_enqueues_explicit_immutable_jobs(
+    tmp_path: Path,
+) -> None:
+    store = migrated_store(tmp_path)
+    registry = default_analysis_registry()
+    store.sync_registry(registry)
+    definition = registry.get("current-signal-analysis").definition
+    now = datetime(2026, 1, 5, 14, 30, tzinfo=timezone.utc)
+    config = AnalysisSubscriptionConfig.model_validate(
+        {
+            "schedule": {
+                "enabled": True,
+                "cadence_minutes": 30,
+            },
+            "watchlist": {
+                "mode": "tickers",
+                "tickers": ["aapl", "BTC"],
+            },
+            "asset_types": ["stock", "crypto"],
+            "horizons": ["swing"],
+            "thresholds": {"minimum_score": 70},
+        }
+    )
+    config.validate_for(definition)
+    selection = store.set_selection(
+        definition.module_key,
+        definition.module_version,
+        enabled=True,
+        config=config.model_dump(mode="json"),
+        now=now,
+    )
+
+    assert selection["selection_revision"] == 2
+    assert selection["next_run_at"] == now.isoformat()
+    jobs = store.enqueue_due_subscriptions(now=now)
+    assert len(jobs) == 1
+    assert jobs[0]["tenant_id"] == store.tenant_id
+    assert jobs[0]["user_key"] == store.user_key
+    assert jobs[0]["module_key"] == definition.module_key
+    assert jobs[0]["module_version"] == definition.module_version
+    assert jobs[0]["selection_revision"] == 2
+    assert jobs[0]["subscription"]["watchlist"]["tickers"] == [
+        "AAPL",
+        "BTC",
+    ]
+    assert store.enqueue_due_subscriptions(now=now) == []
+    selection = store.get_selection(definition.module_key)
+    assert selection["next_run_at"] == (
+        now + timedelta(minutes=30)
+    ).isoformat()
+    persisted = store.list_subscription_jobs()
+    assert persisted[0]["context"]["tenant_id"] == store.tenant_id
+    with pytest.raises(DatabaseError, match="immutable"):
+        with store.engine.begin() as connection:
+            connection.execute(
+                text(
+                    "UPDATE analysis_subscription_jobs "
+                    "SET module_key='changed' WHERE job_id=:job_id"
+                ),
+                {"job_id": persisted[0]["job_id"]},
+            )
+
+    store.set_selection(
+        definition.module_key,
+        definition.module_version,
+        enabled=False,
+        config=config.model_dump(mode="json"),
+        now=now + timedelta(minutes=30),
+    )
+    assert store.enqueue_due_subscriptions(
+        now=now + timedelta(days=1)
+    ) == []
+    assert len(store.list_subscription_jobs()) == 1
+
+
+def test_subscription_configuration_rejects_unsupported_scope() -> None:
+    definition = default_analysis_registry().get(
+        "current-signal-analysis"
+    ).definition
+    config = AnalysisSubscriptionConfig.model_validate(
+        {
+            "asset_types": ["forex"],
+            "horizons": ["swing"],
+        }
+    )
+    with pytest.raises(ValueError, match="asset types"):
+        config.validate_for(definition)
+
+
+def test_module_catalog_and_selection_are_tenant_isolated_with_quota_hook(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    base = migrated_store(tmp_path)
+    registry = default_analysis_registry()
+    alice = AnalysisStore(
+        base.database_url,
+        tenant_id="11111111-1111-4111-8111-111111111111",
+        user_key="alice",
+    )
+    bob = AnalysisStore(
+        base.database_url,
+        tenant_id="22222222-2222-4222-8222-222222222222",
+        user_key="bob",
+    )
+    stores = {
+        ("11111111-1111-4111-8111-111111111111", "alice"): alice,
+        ("22222222-2222-4222-8222-222222222222", "bob"): bob,
+    }
+    audience = main.AnalysisAudience(
+        tenant_id="11111111-1111-4111-8111-111111111111",
+        user_key="alice",
+    )
+
+    async def resolve(_permission: str = "watchlist.read"):
+        return audience
+
+    def store_for(candidate: main.AnalysisAudience):
+        store = stores[(candidate.tenant_id, candidate.user_key)]
+        store.sync_registry(registry)
+        return store
+
+    monkeypatch.setattr(main, "_resolve_analysis_audience", resolve)
+    monkeypatch.setattr(main, "_analysis_store_for_audience", store_for)
+    monkeypatch.setattr(main, "_analysis_registry", registry)
+    monkeypatch.setattr(
+        main,
+        "_analysis_entitlement_policy",
+        PermissiveAnalysisEntitlementPolicy(),
+    )
+    update = main.AnalysisSelectionUpdate(
+        enabled=False,
+        config=AnalysisSubscriptionConfig(),
+    )
+    alice_selection = asyncio.run(
+        main.update_analysis_module_selection(
+            "current-signal-analysis",
+            update,
+        )
+    )
+    assert alice_selection["enabled"] is False
+    bob.sync_registry(registry)
+    assert bob.get_selection("current-signal-analysis")["enabled"] is True
+
+    class QuotaPolicy(PermissiveAnalysisEntitlementPolicy):
+        def validate_enable(self, **_kwargs) -> None:
+            raise ValueError("Subscription quota reached")
+
+    monkeypatch.setattr(
+        main,
+        "_analysis_entitlement_policy",
+        QuotaPolicy(),
+    )
+    with pytest.raises(main.HTTPException) as quota:
+        asyncio.run(
+            main.update_analysis_module_selection(
+                "current-signal-analysis",
+                main.AnalysisSelectionUpdate(
+                    enabled=True,
+                    config=AnalysisSubscriptionConfig(),
+                ),
+            )
+        )
+    assert quota.value.status_code == 422
+    assert quota.value.detail == "Subscription quota reached"
+
+    class DenyPolicy(PermissiveAnalysisEntitlementPolicy):
+        def permits(self, **_kwargs) -> bool:
+            return False
+
+    monkeypatch.setattr(
+        main,
+        "_analysis_entitlement_policy",
+        DenyPolicy(),
+    )
+    assert asyncio.run(main.list_analysis_modules()) == {"modules": []}
+    with pytest.raises(main.HTTPException) as denied:
+        asyncio.run(
+            main.update_analysis_module_selection(
+                "current-signal-analysis",
+                update,
+            )
+        )
+    assert denied.value.status_code == 403
 
 
 def test_concurrent_definition_registration_is_idempotent(
@@ -539,6 +728,16 @@ def test_module_api_uses_selected_version_and_enforces_freshness(
         asset_type="stock",
         horizon="short-term",
     )
+    selection = asyncio.run(
+        main.update_analysis_module_selection(
+            "selected-version",
+            main.AnalysisSelectionUpdate(
+                enabled=True,
+                config=AnalysisSubscriptionConfig(),
+            ),
+        )
+    )
+    assert selection["module_version"] == "1.0.0"
 
     with pytest.raises(main.HTTPException) as stale:
         asyncio.run(main.run_analysis_module("selected-version", request))
