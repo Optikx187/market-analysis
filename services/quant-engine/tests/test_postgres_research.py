@@ -12,6 +12,8 @@ from app.analysis_modules import (
     AnalysisModuleResult,
     AnalysisRunRequest,
     NormalizedAnalysisEvent,
+    RecommendationAssumptions,
+    RecommendationDraft,
     default_analysis_registry,
 )
 from app.analysis_store import AnalysisStore
@@ -384,6 +386,31 @@ def test_postgresql_analysis_registry_is_versioned_and_tenant_scoped() -> None:
             expires_at=generated_at + timedelta(hours=1),
             recommendation={"signal": None},
         ),
+        recommendation=RecommendationDraft(
+            strategy_version="ema-rsi-atr-v1",
+            action="HOLD",
+            generated_at=generated_at,
+            expires_at=generated_at + timedelta(hours=1),
+            entry_zone=None,
+            stop_loss=None,
+            targets=[],
+            time_stop="14 calendar days",
+            invalidation="No actionable setup",
+            calibrated_evidence={
+                "status": "not-evaluated",
+                "sample_size": 0,
+            },
+            regime={},
+            portfolio_impact={"recommended_size_usd": 0.0},
+            rationale="No signal passed the deterministic fixture.",
+            assumptions=RecommendationAssumptions(
+                market_calendar="24/7 crypto market",
+                holding_period="14 calendar days",
+                estimated_round_trip_cost_bps=35.0,
+                minimum_median_dollar_volume=20_000_000.0,
+                liquidity_note="Deterministic fixture",
+            ),
+        ),
     )
     persisted = alice.save_run(
         definition,
@@ -395,10 +422,25 @@ def test_postgresql_analysis_registry_is_versioned_and_tenant_scoped() -> None:
     assert alice.get_run(str(persisted["run_id"]))["result"] == {
         "signal": None
     }
+    recommendation = persisted["recommendation_record"]
+    assert recommendation["audience"] == {
+        "tenant_id": "00000000-0000-7000-8000-000000000021",
+        "user_key": "alice-analysis",
+    }
+    assert recommendation["lifecycle_status"] == "current"
+    with pytest.raises(KeyError):
+        bob.get_recommendation(recommendation["recommendation_id"])
     with pytest.raises(psycopg.errors.RaiseException, match="immutable"):
         with psycopg.connect(_psycopg_url()) as connection:
             connection.execute(
                 "UPDATE research.analysis_module_runs "
                 "SET ticker='ETH' WHERE run_id=%s",
                 (persisted["run_id"],),
+            )
+    with pytest.raises(psycopg.errors.RaiseException, match="immutable"):
+        with psycopg.connect(_psycopg_url()) as connection:
+            connection.execute(
+                "UPDATE research.recommendation_records "
+                "SET ticker='ETH' WHERE recommendation_id=%s",
+                (recommendation["recommendation_id"],),
             )
