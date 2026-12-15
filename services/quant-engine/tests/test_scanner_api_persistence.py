@@ -103,6 +103,61 @@ def test_manual_scan_idempotency_and_latest_result_survive_restart(
     ] == "approved"
 
 
+def test_scanner_status_returns_each_audiences_latest_result(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    configured = migrated_store(tmp_path)
+    monkeypatch.setattr(main, "_scanner_store", configured)
+    monkeypatch.setattr(
+        settings,
+        "RESEARCH_DATABASE_URL",
+        configured.database_url,
+    )
+    monkeypatch.setattr(
+        main,
+        "_schedule_stores",
+        schedule_stores(configured),
+    )
+    alice = main.AnalysisAudience(
+        tenant_id="00000000-0000-7000-8000-00000000000a",
+        user_key="alice",
+    )
+    bob = main.AnalysisAudience(
+        tenant_id="00000000-0000-7000-8000-00000000000b",
+        user_key="bob",
+    )
+    start = datetime(2030, 1, 1)
+    for offset, audience in enumerate((alice, bob)):
+        store = main._scanner_store_for_audience(audience)
+        queued = store.enqueue_manual(f"manual-{audience.user_key}", now=start)
+        claimed = store.claim_run(
+            str(queued["run_id"]),
+            f"worker-{audience.user_key}",
+            now=start,
+        )
+        assert claimed is not None
+        store.complete(
+            str(claimed["run_id"]),
+            f"worker-{audience.user_key}",
+            {
+                "signals": [{"ticker": audience.user_key.upper()}],
+                "_audience": audience.as_dict(),
+            },
+            now=start + timedelta(minutes=offset),
+        )
+
+    status = main._public_scanner_status(
+        main._scanner_status_payload(alice),
+        alice,
+    )
+
+    assert status["last_scan_result"] == {
+        "signals": [{"ticker": "ALICE"}],
+    }
+    assert "_audience" not in str(status)
+
+
 def test_api_has_no_process_local_scheduler_task() -> None:
     assert not hasattr(main, "_scanner_task")
 
@@ -131,7 +186,12 @@ def test_manual_scan_retries_same_failed_run(
     with pytest.raises(RuntimeError, match="temporary"):
         asyncio.run(main.scan_all("retry-manual-api"))
     completed = asyncio.run(main.scan_all("retry-manual-api"))
-    durable = store.get_run_by_idempotency("retry-manual-api")
+    durable = store.get_run_by_idempotency(
+        (
+            f"{settings.RESEARCH_TENANT_ID}:"
+            f"{settings.RESEARCH_USER_KEY}:retry-manual-api"
+        )
+    )
 
     assert completed["signals_found"] == 0
     assert durable["status"] == "completed"
@@ -146,6 +206,14 @@ def test_schedule_configuration_is_independent(
     stores = schedule_stores(legacy)
     monkeypatch.setattr(main, "_scanner_store", legacy)
     monkeypatch.setattr(main, "_schedule_stores", stores)
+    resolve_audience = AsyncMock(
+        return_value=main._configured_analysis_audience()
+    )
+    monkeypatch.setattr(
+        main,
+        "_resolve_analysis_audience",
+        resolve_audience,
+    )
 
     response = asyncio.run(
         main.update_scanner_config(
@@ -161,6 +229,7 @@ def test_schedule_configuration_is_independent(
     assert response["schedules"]["crypto"]["interval_minutes"] == 5
     assert response["schedules"]["equity"]["enabled"] is True
     assert response["schedules"]["equity"]["interval_minutes"] == 15
+    resolve_audience.assert_awaited_once_with("operations.execute")
     restarted = schedule_stores(legacy)
     assert restarted["crypto"].get_config()["enabled"] is False
     assert restarted["crypto"].get_config()["interval_minutes"] == 5
@@ -208,6 +277,9 @@ def test_status_combines_latest_equity_and_crypto_results(
                 "timestamp": (
                     start + timedelta(minutes=offset)
                 ).isoformat(),
+                "_audience": (
+                    main._configured_analysis_audience().as_dict()
+                ),
             },
             now=start + timedelta(minutes=offset),
         )

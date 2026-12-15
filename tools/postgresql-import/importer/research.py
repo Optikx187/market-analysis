@@ -562,7 +562,7 @@ def import_research(
         ),
         transform=lambda row: {
             "tenant_id": target.tenant_id,
-            "user_key": _user(row, user_map),
+            "user_key": _user(target, row, user_map),
             "module_key": str(row["module_key"]),
             "module_version": str(row["module_version"]),
             "enabled": bool(row["enabled"]),
@@ -590,7 +590,7 @@ def import_research(
         return {
             "run_id": run_id,
             "tenant_id": target.tenant_id,
-            "user_key": _user(row, user_map),
+            "user_key": _user(target, row, user_map),
             "module_key": str(row["module_key"]),
             "module_version": str(row["module_version"]),
             "ticker": str(row["ticker"]).strip().upper(),
@@ -651,7 +651,7 @@ def import_research(
     ) -> dict[str, object]:
         recommendation_id = _uuid(row["recommendation_id"])
         run_id = _uuid(row["run_id"])
-        user_key = _user(row, user_map)
+        user_key = _user(target, row, user_map)
         record = scanner_json_object(
             row["record_json"],
             "record_json",

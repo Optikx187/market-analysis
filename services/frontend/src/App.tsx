@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import {
   Bell,
   BookOpen,
+  Building2,
   CandlestickChart,
   ChartNoAxesCombined,
   CircleDollarSign,
@@ -42,8 +43,12 @@ import {
   fetchOnboardingStatus,
   getStoredAuthToken,
   getStoredAuthUsername,
+  initializeActiveOrganization,
+  storeActiveOrganization,
   type ActionItem,
   type AuthResponse,
+  type AuthStatus,
+  type Organization,
 } from "@/lib/api";
 import { deepLinkFocus, deepLinkTab, type DeepLinkFocus } from "@/lib/deepLink";
 
@@ -106,6 +111,12 @@ function App() {
   const [authenticated, setAuthenticated] = useState(false);
   const [authUsername, setAuthUsername] = useState<string | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [organizations, setOrganizations] = useState<Organization[]>([]);
+  const [activeOrganizationId, setActiveOrganizationId] = useState("");
+  const [defaultOrganizationId, setDefaultOrganizationId] = useState("");
+  const activeOrganization = organizations.find(
+    (organization) => organization.id === activeOrganizationId,
+  );
 
   const openContext = (item: ActionItem) => {
     const nextTab = deepLinkTab(item.deep_link);
@@ -163,11 +174,36 @@ function App() {
     }
   };
 
+  const prepareApplication = async (
+    status: AuthStatus = {
+      auth_enabled: authEnabled,
+      default_organization_id: defaultOrganizationId,
+    },
+  ) => {
+    const workspace = await initializeActiveOrganization(
+      status.auth_enabled,
+      status.default_organization_id,
+    );
+    setOrganizations(workspace.organizations);
+    setActiveOrganizationId(workspace.activeOrganization.id);
+    await loadApplication();
+  };
+
+  const refreshOrganizations = async () => {
+    const workspace = await initializeActiveOrganization(
+      authEnabled,
+      defaultOrganizationId,
+    );
+    setOrganizations(workspace.organizations);
+    setActiveOrganizationId(workspace.activeOrganization.id);
+  };
+
   useEffect(() => {
     const initialize = async () => {
       try {
         const status = await fetchAuthStatus();
         setAuthEnabled(status.auth_enabled);
+        setDefaultOrganizationId(status.default_organization_id);
         if (status.auth_enabled) {
           if (!getStoredAuthToken()) {
             setAuthReady(true);
@@ -184,7 +220,7 @@ function App() {
         }
         setAuthenticated(true);
         setAuthReady(true);
-        await loadApplication();
+        await prepareApplication(status);
       } catch {
         setAuthError("Unable to determine the authentication mode. Check portfolio-engine connectivity.");
         setAuthReady(true);
@@ -197,7 +233,9 @@ function App() {
     setAuthUsername(session.username);
     setAuthenticated(true);
     setLoaded(false);
-    void loadApplication();
+    void prepareApplication().catch(() => {
+      setAuthError("Unable to initialize your organization workspace.");
+    });
   };
 
   const logout = () => {
@@ -206,6 +244,8 @@ function App() {
     setAuthUsername(null);
     setLoaded(false);
     setShowOnboarding(false);
+    setOrganizations([]);
+    setActiveOrganizationId("");
   };
 
   const completeOnboarding = () => {
@@ -306,6 +346,32 @@ function App() {
                 </button>
               </div>
             )}
+            {organizations.length > 0 && (
+              <label className="status-chip">
+                <Building2 className="h-3.5 w-3.5" aria-hidden="true" />
+                <span className="sr-only">Active workspace</span>
+                <select
+                  aria-label="Active workspace"
+                  className="max-w-48 bg-transparent text-xs text-[var(--foreground)] outline-none"
+                  value={activeOrganizationId}
+                  onChange={(event) => {
+                    storeActiveOrganization(event.target.value);
+                    setActiveOrganizationId(event.target.value);
+                    window.location.reload();
+                  }}
+                >
+                  {organizations.map((organization) => (
+                    <option
+                      className="bg-[var(--background-elevated)]"
+                      key={organization.id}
+                      value={organization.id}
+                    >
+                      {organization.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
             <div className="status-chip">
               <div className="status-dot" aria-hidden="true" />
               System Active
@@ -392,10 +458,20 @@ function App() {
               <TradesPanel focus={focus ?? undefined} onClearFocus={() => setFocus(null)} />
             )}
             {tab === "performance" && <AttributionPanel />}
-            {tab === "scanner" && <ScannerPanel focus={focus ?? undefined} />}
+            {tab === "scanner" && (
+              <ScannerPanel
+                focus={focus ?? undefined}
+                permissions={activeOrganization?.permissions ?? []}
+              />
+            )}
             {tab === "price-alerts" && <PriceAlertsPanel />}
             {tab === "chart" && <HistoricalChart ticker={selectedChartTicker} />}
-            {tab === "settings" && <SettingsPanel focus={focus ?? undefined} />}
+            {tab === "settings" && (
+              <SettingsPanel
+                focus={focus ?? undefined}
+                onOrganizationsChanged={refreshOrganizations}
+              />
+            )}
             {tab === "help" && <HelpPanel />}
           </div>
         </section>

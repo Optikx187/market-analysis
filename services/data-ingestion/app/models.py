@@ -1,6 +1,15 @@
 import enum
 
-from sqlalchemy import Boolean, Column, DateTime, Float, Integer, String
+from sqlalchemy import (
+    Boolean,
+    Column,
+    DateTime,
+    Float,
+    ForeignKey,
+    Integer,
+    String,
+    UniqueConstraint,
+)
 from sqlalchemy import Enum as SAEnum
 from sqlalchemy.sql import func
 
@@ -21,6 +30,29 @@ class Asset(Base):
     asset_type = Column(SAEnum(AssetType), nullable=False)
     is_active = Column(Boolean, default=True)
     created_at = Column(DateTime, server_default=func.now())
+
+
+class WatchlistEntry(Base):
+    __tablename__ = "watchlist_entries"
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id",
+            "user_key",
+            "asset_id",
+            name="uq_watchlist_entry_owner_asset",
+        ),
+    )
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    tenant_id = Column(String(36), nullable=False, index=True)
+    user_key = Column(String(120), nullable=False, index=True)
+    asset_id = Column(
+        Integer,
+        ForeignKey("assets.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    created_at = Column(DateTime, nullable=False, server_default=func.now())
 
 
 class Candle(Base):
@@ -82,6 +114,8 @@ class PriceAlert(Base):
     __tablename__ = "price_alerts"
 
     id = Column(Integer, primary_key=True, autoincrement=True)
+    tenant_id = Column(String(36), nullable=False, index=True)
+    user_key = Column(String(120), nullable=False, index=True)
     ticker = Column(String(20), nullable=False, index=True)
     condition = Column(String(10), nullable=False)  # "above" or "below"
     threshold = Column(Float, nullable=False)

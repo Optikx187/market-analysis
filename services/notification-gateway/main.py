@@ -195,6 +195,7 @@ app.add_middleware(
     allow_headers=[
         "Authorization",
         "Content-Type",
+        "X-Organization-Id",
         "X-Live-Operator-Token",
         "X-Settings-Operator-Token",
     ],

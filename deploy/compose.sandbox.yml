@@ -3,6 +3,7 @@ services:
     environment:
       DEPLOYMENT_PROFILE: sandbox
       MARKET_DATA_MODE: fake
+      AUTH_ENABLED: ${SANDBOX_AUTH_ENABLED:-true}
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://sandbox.market.test}
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://sandbox.market.test}
       BINANCE_REST_URL: https://binance.invalid/api/v3
@@ -14,6 +15,7 @@ services:
 
   quant-engine:
     environment:
+      AUTH_ENABLED: ${SANDBOX_AUTH_ENABLED:-true}
       DEPLOYMENT_PROFILE: sandbox
       SCAN_ENABLED: "false"
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://sandbox.market.test}
@@ -23,6 +25,7 @@ services:
 
   quant-scanner-worker:
     environment:
+      AUTH_ENABLED: ${SANDBOX_AUTH_ENABLED:-true}
       DEPLOYMENT_PROFILE: sandbox
       SCAN_ENABLED: "false"
     volumes:

@@ -42,6 +42,7 @@ implicit.
 | Current table/store | PostgreSQL destination |
 | --- | --- |
 | `assets` | Canonical identity in `market_data.instruments`; user tracking state in future `research.watchlists` / `watchlist_items` |
+| `watchlist_entries` | Future `research.watchlist_items`, tenant/user scoped and keyed by global instrument UUID |
 | `candles` | `market_data.candles` |
 | `candle_revisions` | `market_data.candle_revisions` |
 | `price_alerts` | Future `notifications.alert_rules`, tenant/user scoped and keyed by instrument UUID |

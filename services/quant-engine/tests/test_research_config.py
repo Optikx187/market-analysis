@@ -1,4 +1,7 @@
+import asyncio
+
 import pytest
+from fastapi import HTTPException
 from app import main
 from app.config import Settings
 from pydantic import ValidationError
@@ -45,7 +48,222 @@ def test_quant_internal_calls_use_quant_identity(
     assert main._internal_headers() == {
         "X-Service-Identity": "quant-engine",
         "X-Internal-Service-Token": token,
+        "X-Organization-Id": main.settings.PORTFOLIO_TENANT_ID,
+        "X-User-Key": main.settings.RESEARCH_USER_KEY,
     }
+
+
+def test_data_calls_forward_active_authenticated_workspace(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    token = "quant-internal-token-value-0000000001"
+    monkeypatch.setattr(main.settings, "INTERNAL_SERVICE_AUTH_MODE", "required")
+    monkeypatch.setattr(main.settings, "QUANT_ENGINE_INTERNAL_TOKEN", token)
+    authorization_token = main._request_authorization.set(
+        "Bearer active-user-token"
+    )
+    organization_token = main._request_organization.set(
+        "00000000-0000-7000-8000-00000000000a"
+    )
+    try:
+        headers = main._data_ingestion_headers()
+    finally:
+        main._request_authorization.reset(authorization_token)
+        main._request_organization.reset(organization_token)
+
+    assert headers == {
+        "X-Service-Identity": "quant-engine",
+        "X-Internal-Service-Token": token,
+        "Authorization": "Bearer active-user-token",
+        "X-Organization-Id": (
+            "00000000-0000-7000-8000-00000000000a"
+        ),
+    }
+
+
+def test_portfolio_signal_forwards_authenticated_workspace(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    organization_id = "00000000-0000-7000-8000-00000000000a"
+    token = "quant-internal-token-value-0000000001"
+    captured: dict[str, object] = {}
+
+    class Response:
+        @staticmethod
+        def raise_for_status() -> None:
+            return None
+
+        @staticmethod
+        def json() -> dict[str, bool]:
+            return {"accepted": True}
+
+    class Client:
+        def __init__(self, *, headers):
+            captured["headers"] = headers
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return None
+
+        async def post(self, url, *, json, timeout):
+            captured.update({
+                "url": url,
+                "json": json,
+                "timeout": timeout,
+            })
+            return Response()
+
+    monkeypatch.setattr(main.settings, "INTERNAL_SERVICE_AUTH_MODE", "required")
+    monkeypatch.setattr(main.settings, "QUANT_ENGINE_INTERNAL_TOKEN", token)
+    monkeypatch.setattr(main.httpx, "AsyncClient", Client)
+    authorization_token = main._request_authorization.set(
+        "Bearer active-user-token"
+    )
+    organization_token = main._request_organization.set(organization_id)
+    try:
+        result = asyncio.run(
+            main._process_signal_via_portfolio({"ticker": "BTC"})
+        )
+    finally:
+        main._request_authorization.reset(authorization_token)
+        main._request_organization.reset(organization_token)
+
+    assert result == {"accepted": True}
+    assert captured["headers"] == {
+        "X-Service-Identity": "quant-engine",
+        "X-Internal-Service-Token": token,
+        "Authorization": "Bearer active-user-token",
+        "X-Organization-Id": organization_id,
+    }
+
+
+def test_authenticated_scanner_audience_is_authorized(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    organization_id = "00000000-0000-7000-8000-00000000000a"
+    token = "quant-internal-token-value-0000000001"
+    captured: dict[str, object] = {}
+
+    class Response:
+        status_code = 200
+
+        @staticmethod
+        def raise_for_status() -> None:
+            return None
+
+        @staticmethod
+        def json() -> dict[str, str]:
+            return {
+                "organization_id": organization_id,
+                "user_key": "registered-user-id",
+            }
+
+    class Client:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return None
+
+        async def post(self, url, *, headers, json):
+            captured.update({
+                "url": url,
+                "headers": headers,
+                "json": json,
+            })
+            return Response()
+
+    monkeypatch.setattr(main.settings, "AUTH_ENABLED", True)
+    monkeypatch.setattr(main.settings, "QUANT_ENGINE_INTERNAL_TOKEN", token)
+    monkeypatch.setattr(main.httpx, "AsyncClient", lambda **_kwargs: Client())
+    authorization_token = main._request_authorization.set(
+        "Bearer active-user-token"
+    )
+    organization_token = main._request_organization.set(organization_id)
+    try:
+        audience = asyncio.run(main._resolve_analysis_audience())
+    finally:
+        main._request_authorization.reset(authorization_token)
+        main._request_organization.reset(organization_token)
+
+    assert audience == main.AnalysisAudience(
+        tenant_id=organization_id,
+        user_key="registered-user-id",
+    )
+    assert captured["headers"] == {
+        "X-Service-Identity": "quant-engine",
+        "X-Internal-Service-Token": token,
+        "Authorization": "Bearer active-user-token",
+    }
+    assert captured["json"] == {
+        "organization_id": organization_id,
+        "permission": "watchlist.read",
+    }
+
+
+def test_authenticated_scanner_rejects_missing_bearer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(main.settings, "AUTH_ENABLED", True)
+    organization_token = main._request_organization.set(
+        "00000000-0000-7000-8000-00000000000a"
+    )
+    try:
+        with pytest.raises(HTTPException) as error:
+            asyncio.run(main._resolve_analysis_audience())
+    finally:
+        main._request_organization.reset(organization_token)
+
+    assert error.value.status_code == 401
+
+
+def test_single_operator_scanner_uses_portfolio_workspace(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    organization_id = "00000000-0000-7000-8000-00000000000a"
+    monkeypatch.setattr(main.settings, "AUTH_ENABLED", False)
+    monkeypatch.setattr(
+        main.settings,
+        "PORTFOLIO_TENANT_ID",
+        organization_id,
+    )
+    monkeypatch.setattr(
+        main.settings,
+        "RESEARCH_TENANT_ID",
+        "00000000-0000-7000-8000-00000000000b",
+    )
+    organization_token = main._request_organization.set(organization_id)
+    try:
+        audience = asyncio.run(main._resolve_analysis_audience())
+    finally:
+        main._request_organization.reset(organization_token)
+
+    assert audience == main.AnalysisAudience(
+        tenant_id=organization_id,
+        user_key=main.settings.RESEARCH_USER_KEY,
+    )
+
+
+def test_scanner_results_are_visible_only_to_their_audience() -> None:
+    alice = main.AnalysisAudience(
+        tenant_id="00000000-0000-7000-8000-00000000000a",
+        user_key="alice",
+    )
+    bob = main.AnalysisAudience(
+        tenant_id="00000000-0000-7000-8000-00000000000b",
+        user_key="bob",
+    )
+    result = {
+        "_audience": alice.as_dict(),
+        "signals": [{"ticker": "AAPL"}],
+    }
+
+    assert main._public_scan_result(result, alice) == {
+        "signals": [{"ticker": "AAPL"}],
+    }
+    assert main._public_scan_result(result, bob) is None
 
 
 def test_postgresql_research_url_uses_psycopg_driver() -> None:

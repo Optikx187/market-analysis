@@ -101,7 +101,7 @@ def _mapping_id(
     return mapped
 
 
-def _remap_user_key(
+def remap_user_key(
     target: Target,
     value: object,
     user_map: dict[str, str],
@@ -125,7 +125,7 @@ def _remap_user_key(
     return source
 
 
-def _preallocate_mappings(
+def preallocate_mappings(
     source: ReadOnlySQLite,
     target: Target,
     report: ImportReport,
@@ -249,7 +249,7 @@ def _transform_row(
             "actor_user_key",
         } and name in row:
             values[name] = (
-                _remap_user_key(target, row[name], user_map)
+                remap_user_key(target, row[name], user_map)
                 if row[name] is not None
                 else None
             )
@@ -365,7 +365,7 @@ def import_portfolio(
             "Portfolio source has unmapped tables: "
             + ", ".join(sorted(unexpected))
         )
-    _preallocate_mappings(source, target, report)
+    preallocate_mappings(source, target, report)
     financial: dict[str, dict[str, str]] = {}
     for source_table in TABLE_ORDER:
         if source_table not in source_tables:
