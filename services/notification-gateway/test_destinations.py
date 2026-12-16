@@ -232,18 +232,23 @@ def test_configuration_rejects_missing_and_unknown_fields(destination_client):
     )
     assert missing.status_code == 422
 
+    submitted_secret = "private-webhook-must-not-be-echoed"
     unknown = client.post(
         "/api/notify/destinations",
         json={
             "name": "Unexpected",
             "provider": "discord",
             "configuration": {
-                "WEBHOOK_URL": "https://discord.invalid/test",
+                "WEBHOOK_URL": (
+                    f"https://discord.invalid/{submitted_secret}"
+                ),
                 "UNEXPECTED_SECRET": "not-allowed",
             },
         },
     )
     assert unknown.status_code == 422
+    assert submitted_secret not in unknown.text
+    assert "Unsupported discord fields: UNEXPECTED_SECRET" in unknown.text
 
 
 @pytest.mark.parametrize(

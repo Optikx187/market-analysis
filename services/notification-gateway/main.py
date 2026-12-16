@@ -17,6 +17,7 @@ from credentials import get_provider_credentials
 from destinations import router as destination_router
 from event_contracts import EventContractConsumer, EventQuarantine
 from fastapi import FastAPI, HTTPException
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
@@ -127,6 +128,21 @@ app.add_middleware(
     max_body_bytes=settings.INTERNAL_MAX_REQUEST_BODY_BYTES,
 )
 app.include_router(destination_router)
+
+
+@app.exception_handler(RequestValidationError)
+async def safe_request_validation_error(_request, exc: RequestValidationError):
+    messages = []
+    for error in exc.errors():
+        location = ".".join(
+            str(part) for part in error.get("loc", ()) if part != "body"
+        )
+        message = str(error.get("msg", "Invalid request"))
+        messages.append(f"{location}: {message}" if location else message)
+    return JSONResponse(
+        status_code=422,
+        content={"detail": "; ".join(messages) or "Invalid request"},
+    )
 
 
 class NotificationPayload(BaseModel):
