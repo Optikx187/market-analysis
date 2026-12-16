@@ -10,107 +10,27 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
 
 import httpx
+from config import Settings, settings
 from credentials import get_provider_credentials
+from destinations import router as destination_router
 from event_contracts import EventContractConsumer, EventQuarantine
 from fastapi import FastAPI, HTTPException
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field, model_validator
-from pydantic_settings import BaseSettings
+from pydantic import BaseModel, Field
 
 from service_auth import (
     ServiceBoundaryMiddleware,
     validate_service_auth_configuration,
 )
+from migration_state import validate_schema
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
-
-class Settings(BaseSettings):
-    PORTFOLIO_ENGINE_URL: str = "http://portfolio-engine:8002"
-    INTERNAL_SERVICE_TOKEN: str = ""
-    INTERNAL_SERVICE_AUTH_MODE: str = "development-disabled"
-    EDGE_INTERNAL_TOKEN: str = ""
-    DATA_INGESTION_INTERNAL_TOKEN: str = ""
-    QUANT_ENGINE_INTERNAL_TOKEN: str = ""
-    PORTFOLIO_ENGINE_INTERNAL_TOKEN: str = ""
-    NOTIFICATION_GATEWAY_INTERNAL_TOKEN: str = ""
-    INTERNAL_MAX_REQUEST_BODY_BYTES: int = Field(
-        default=1_048_576,
-        ge=1_024,
-        le=10_485_760,
-    )
-    SMTP_PORT: int = 587
-    NOTIFY_TELEGRAM_ENABLED: bool = True
-    NOTIFY_DISCORD_ENABLED: bool = True
-    NOTIFY_SLACK_ENABLED: bool = True
-    NOTIFY_EMAIL_ENABLED: bool = True
-    NOTIFY_SMS_ENABLED: bool = True
-    DEPLOYMENT_PROFILE: str = "single-node"
-    PUBLIC_BASE_URL: str = "http://localhost:3000"
-    ALLOWED_ORIGINS: str = "http://localhost:3000,http://127.0.0.1:3000"
-    NOTIFICATION_MODE: str = "live"
-    EVENT_QUARANTINE_PATH: str = ""
-    TELEGRAM_API_BASE_URL: str = "https://api.telegram.org"
-    TWILIO_API_BASE_URL: str = "https://api.twilio.com"
-
-    @property
-    def allowed_origins(self) -> list[str]:
-        origins = [
-            origin.strip().rstrip("/")
-            for origin in self.ALLOWED_ORIGINS.split(",")
-            if origin.strip()
-        ]
-        if not origins:
-            raise ValueError("ALLOWED_ORIGINS must contain at least one origin")
-        for origin in origins:
-            parsed = urlparse(origin)
-            if (
-                origin == "*"
-                or parsed.scheme not in {"http", "https"}
-                or not parsed.hostname
-                or parsed.username is not None
-                or parsed.password is not None
-                or parsed.path
-                or parsed.params
-                or parsed.query
-                or parsed.fragment
-            ):
-                raise ValueError(f"Invalid allowed origin: {origin}")
-        return list(dict.fromkeys(origins))
-
-    @property
-    def internal_allowed_callers(self) -> dict[str, str]:
-        return {
-            "edge": self.EDGE_INTERNAL_TOKEN,
-            "quant-engine": self.QUANT_ENGINE_INTERNAL_TOKEN,
-        }
-
-    @model_validator(mode="after")
-    def validate_deployment_profile(self) -> "Settings":
-        profile = self.DEPLOYMENT_PROFILE.strip().lower()
-        mode = self.NOTIFICATION_MODE.strip().lower()
-        if mode not in {"live", "fake"}:
-            raise ValueError("NOTIFICATION_MODE must be 'live' or 'fake'")
-        if profile == "sandbox":
-            if mode != "fake":
-                raise ValueError("sandbox requires NOTIFICATION_MODE=fake")
-            endpoint_hosts = {
-                urlparse(self.TELEGRAM_API_BASE_URL).hostname,
-                urlparse(self.TWILIO_API_BASE_URL).hostname,
-            }
-            if any(not host or not host.endswith(".invalid") for host in endpoint_hosts):
-                raise ValueError("sandbox notification endpoints must use reserved .invalid hosts")
-        return self
-
-    model_config = {"env_file": ".env", "extra": "ignore"}
-
-
-settings = Settings()
 
 _bot_task: asyncio.Task | None = None
 _fake_deliveries: list[dict[str, str]] = []
@@ -155,6 +75,7 @@ async def _credentials(provider: str) -> dict[str, str]:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     global _bot_task
+    await validate_schema()
     validate_service_auth_configuration(
         mode=settings.INTERNAL_SERVICE_AUTH_MODE,
         deployment_profile=settings.DEPLOYMENT_PROFILE,
@@ -206,6 +127,22 @@ app.add_middleware(
     allowed_callers=settings.internal_allowed_callers,
     max_body_bytes=settings.INTERNAL_MAX_REQUEST_BODY_BYTES,
 )
+app.include_router(destination_router)
+
+
+@app.exception_handler(RequestValidationError)
+async def safe_request_validation_error(_request, exc: RequestValidationError):
+    messages = []
+    for error in exc.errors():
+        location = ".".join(
+            str(part) for part in error.get("loc", ()) if part != "body"
+        )
+        message = str(error.get("msg", "Invalid request"))
+        messages.append(f"{location}: {message}" if location else message)
+    return JSONResponse(
+        status_code=422,
+        content={"detail": "; ".join(messages) or "Invalid request"},
+    )
 
 
 class NotificationPayload(BaseModel):

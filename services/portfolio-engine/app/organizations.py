@@ -45,6 +45,8 @@ ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
         "watchlist.write",
         "price_alerts.read",
         "price_alerts.write",
+        "notifications.read",
+        "notifications.write",
     }),
     ADMIN: frozenset({
         "organization.read",
@@ -60,6 +62,8 @@ ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
         "watchlist.write",
         "price_alerts.read",
         "price_alerts.write",
+        "notifications.read",
+        "notifications.write",
     }),
     OPERATOR: frozenset({
         "organization.read",
@@ -70,6 +74,8 @@ ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
         "watchlist.write",
         "price_alerts.read",
         "price_alerts.write",
+        "notifications.read",
+        "notifications.write",
     }),
     ANALYST: frozenset({
         "organization.read",
@@ -79,12 +85,15 @@ ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
         "watchlist.write",
         "price_alerts.read",
         "price_alerts.write",
+        "notifications.read",
+        "notifications.write",
     }),
     VIEWER: frozenset({
         "organization.read",
         "members.read",
         "watchlist.read",
         "price_alerts.read",
+        "notifications.read",
     }),
 }
 

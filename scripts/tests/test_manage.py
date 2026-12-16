@@ -276,6 +276,7 @@ class ManageCommandTest(unittest.TestCase):
             "data-ingestion-db.tgz",
             "quant-engine-db.tgz",
             "portfolio-db.tgz",
+            "notification-gateway-db.tgz",
             "manifest.json",
         ):
             (backup_dir / filename).touch()

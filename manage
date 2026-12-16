@@ -10,6 +10,7 @@ VOLUME_SPECS=(
   "data-ingestion:/app/data:data-ingestion-db.tgz"
   "quant-engine:/app/data:quant-engine-db.tgz"
   "portfolio-engine:/app/data:portfolio-db.tgz"
+  "notification-gateway:/app/data:notification-gateway-db.tgz"
 )
 
 cd "$ROOT_DIR"
@@ -652,6 +653,7 @@ apply_migrations() {
   migration_command data-ingestion upgrade head
   migration_command quant-engine upgrade head
   migration_command portfolio-engine upgrade head
+  migration_command notification-gateway upgrade head
   if [[ "${#running_services[@]}" -gt 0 ]]; then
     compose up -d
     wait_for_services
@@ -741,7 +743,7 @@ migrate_command() {
   done
   preflight
   validate_compose
-  compose build data-ingestion quant-engine portfolio-engine
+  compose build data-ingestion quant-engine portfolio-engine notification-gateway
   if [[ -n "$backup_dir" ]]; then
     backup_command "$backup_dir"
   else
@@ -758,6 +760,7 @@ migration_status_command() {
   migration_command data-ingestion current --check-heads
   migration_command quant-engine current --check-heads
   migration_command portfolio-engine current --check-heads
+  migration_command notification-gateway current --check-heads
 }
 
 wait_for_postgresql() {
@@ -1075,10 +1078,19 @@ restore_command() {
     fail "Backup is missing manifest.json. Use --allow-legacy only for a trusted older backup."
   fi
   local spec filename
+  local -a restore_specs=()
   for spec in "${VOLUME_SPECS[@]}"; do
     filename="${spec##*:}"
-    [[ -f "$backup_dir/$filename" ]] || fail "Backup is incomplete: missing $filename."
+    if [[ ! -f "$backup_dir/$filename" ]]; then
+      if [[ "$filename" == "notification-gateway-db.tgz" ]] \
+        && [[ "$verified_manifest" -eq 1 || "$allow_legacy" -eq 1 ]]; then
+        info "Warning: backup predates notification destinations; preserving the current notification volume."
+        continue
+      fi
+      fail "Backup is incomplete: missing $filename."
+    fi
     validate_archive "$backup_dir" "$filename"
+    restore_specs+=("$spec")
   done
 
   local running_output service target volume index
@@ -1115,8 +1127,8 @@ restore_command() {
   }
   trap restore_on_error ERR
 
-  for index in "${!VOLUME_SPECS[@]}"; do
-    spec="${VOLUME_SPECS[$index]}"
+  for index in "${!restore_specs[@]}"; do
+    spec="${restore_specs[$index]}"
     IFS=: read -r service target filename <<<"$spec"
     target="/${target#/}"
     volume="$(volume_name "$service" "$target")"

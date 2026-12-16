@@ -169,6 +169,7 @@ exit 0
         "data-ingestion-db.tgz",
         "quant-engine-db.tgz",
         "portfolio-db.tgz",
+        "notification-gateway-db.tgz",
         "manifest.json"
     )) {
         New-Item -ItemType File -Path (Join-Path $isolatedBackupDir $file) | Out-Null

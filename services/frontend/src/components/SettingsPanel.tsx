@@ -15,6 +15,7 @@ import {
 } from "@/lib/api";
 import type { DeepLinkFocus } from "@/lib/deepLink";
 import OrganizationPanel from "@/components/OrganizationPanel";
+import NotificationDestinationsPanel from "@/components/NotificationDestinationsPanel";
 
 interface EditingService {
   name: string;
@@ -25,6 +26,7 @@ interface EditingService {
 interface SettingsPanelProps {
   focus?: DeepLinkFocus;
   onOrganizationsChanged?: () => Promise<void> | void;
+  canManageNotifications?: boolean;
 }
 
 const SERVICES: EditingService[] = [
@@ -103,6 +105,7 @@ const isMasked = (value?: string) => Boolean(value && value.includes("•"));
 export default function SettingsPanel({
   focus,
   onOrganizationsChanged,
+  canManageNotifications = false,
 }: SettingsPanelProps) {
   const [status, setStatus] = useState<CredentialStatus | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
@@ -235,6 +238,8 @@ export default function SettingsPanel({
       </p>
 
       <OrganizationPanel onOrganizationsChanged={onOrganizationsChanged} />
+
+      <NotificationDestinationsPanel canManage={canManageNotifications} />
 
       <div className="mb-4 rounded border p-3">
         <div className="text-sm font-medium">Protected settings access</div>

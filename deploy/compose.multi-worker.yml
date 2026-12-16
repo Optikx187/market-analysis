@@ -29,8 +29,11 @@ services:
   notification-gateway:
     environment:
       DEPLOYMENT_PROFILE: multi-worker
+    volumes:
+      - multi-worker-notification-gateway-db:/app/data
 
 volumes:
   multi-worker-data-ingestion-db:
   multi-worker-quant-engine-db:
   multi-worker-portfolio-db:
+  multi-worker-notification-gateway-db:

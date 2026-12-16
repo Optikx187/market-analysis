@@ -18,6 +18,7 @@ EXPECTED_REVISIONS = {
     "alembic_version": "0005_data",
     "alembic_version_research": "0007_research",
     "alembic_version_portfolio": "0003_portfolio",
+    "alembic_version_notifications": "0001_notifications",
 }
 PRESERVED_EVIDENCE = (
     "research.analysis_subscription_jobs",
@@ -33,6 +34,8 @@ PRESERVED_EVIDENCE = (
     "portfolio.live_execution_audit",
     "operations.import_runs",
     "operations.import_mappings",
+    "notifications.destinations",
+    "notifications.destination_secret_bindings",
 )
 MAINTENANCE_TABLES = (
     "market_data.candles",
@@ -79,7 +82,7 @@ def table_counts(conn) -> dict[str, int]:
         SELECT schemaname, relname
         FROM pg_stat_user_tables
         WHERE schemaname IN
-            ('market_data', 'research', 'portfolio', 'operations')
+            ('market_data', 'research', 'portfolio', 'notifications', 'operations')
         ORDER BY schemaname, relname
         """
     ).fetchall()

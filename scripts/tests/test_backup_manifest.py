@@ -15,6 +15,11 @@ ARCHIVES = (
     ("data-ingestion", "data-ingestion-db.tgz", "data_ingestion.db"),
     ("quant-engine", "quant-engine-db.tgz", "backtests.db"),
     ("portfolio-engine", "portfolio-db.tgz", "portfolio.db"),
+    (
+        "notification-gateway",
+        "notification-gateway-db.tgz",
+        "notifications.db",
+    ),
 )
 
 
@@ -78,7 +83,7 @@ class BackupManifestTest(unittest.TestCase):
     def test_manifest_records_checksums_schemas_and_row_counts(self) -> None:
         manifest = self.create_manifest()
 
-        self.assertEqual(manifest["format_version"], 1)
+        self.assertEqual(manifest["format_version"], 2)
         self.assertEqual(manifest["application"]["git_commit"], "abc123")
         self.assertTrue(
             manifest["credential_recovery"]["encryption_key_configured"]
@@ -86,7 +91,7 @@ class BackupManifestTest(unittest.TestCase):
         self.assertFalse(
             manifest["credential_recovery"]["encryption_keys_included"]
         )
-        self.assertEqual(len(manifest["volumes"]), 3)
+        self.assertEqual(len(manifest["volumes"]), 4)
         total_rows = 0
         for volume in manifest["volumes"]:
             self.assertEqual(len(volume["archive_sha256"]), 64)
@@ -96,13 +101,13 @@ class BackupManifestTest(unittest.TestCase):
             self.assertEqual(database["user_version"], 7)
             self.assertEqual(len(database["schema_sha256"]), 64)
             total_rows += database["row_counts"]["records"]
-        self.assertEqual(total_rows, 6)
+        self.assertEqual(total_rows, 10)
 
         verification = self.run_tool(
             "verify", "--backup-dir", str(self.backup_dir)
         )
         self.assertEqual(verification.returncode, 0, verification.stderr)
-        self.assertIn("3 SQLite databases, 6 rows", verification.stdout)
+        self.assertIn("4 SQLite databases, 10 rows", verification.stdout)
 
     def test_checksum_tampering_is_rejected(self) -> None:
         self.create_manifest()
