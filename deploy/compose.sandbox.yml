@@ -46,6 +46,7 @@ services:
   notification-gateway:
     environment:
       DEPLOYMENT_PROFILE: sandbox
+      AUTH_ENABLED: ${SANDBOX_AUTH_ENABLED:-true}
       NOTIFICATION_MODE: fake
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://sandbox.market.test}
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://sandbox.market.test}

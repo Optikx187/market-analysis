@@ -113,6 +113,17 @@ class DeploymentProfileTest(unittest.TestCase):
             services["notification-gateway"]["environment"]["NOTIFICATION_MODE"],
             "fake",
         )
+        for name in (
+            "data-ingestion",
+            "quant-engine",
+            "quant-scanner-worker",
+            "portfolio-engine",
+            "notification-gateway",
+        ):
+            self.assertEqual(
+                services[name]["environment"]["AUTH_ENABLED"],
+                "true",
+            )
         self.assertEqual(
             services["portfolio-engine"]["environment"]["LIVE_TRADING_ENABLED"],
             "false",
@@ -133,6 +144,7 @@ class DeploymentProfileTest(unittest.TestCase):
                 "quant-engine",
                 "quant-scanner-worker",
                 "portfolio-engine",
+                "notification-gateway",
             )
             for volume in services[name].get("volumes", [])
             if volume["type"] == "volume"
@@ -143,6 +155,7 @@ class DeploymentProfileTest(unittest.TestCase):
                 "sandbox-data-ingestion-db",
                 "sandbox-quant-engine-db",
                 "sandbox-portfolio-db",
+                "sandbox-notification-gateway-db",
             },
         )
 
