@@ -21,7 +21,8 @@ $Utf8NoBom = New-Object System.Text.UTF8Encoding -ArgumentList $false
 $VolumeSpecs = @(
     @{ Service = "data-ingestion"; Target = "/app/data"; File = "data-ingestion-db.tgz" },
     @{ Service = "quant-engine"; Target = "/app/data"; File = "quant-engine-db.tgz" },
-    @{ Service = "portfolio-engine"; Target = "/app/data"; File = "portfolio-db.tgz" }
+    @{ Service = "portfolio-engine"; Target = "/app/data"; File = "portfolio-db.tgz" },
+    @{ Service = "notification-gateway"; Target = "/app/data"; File = "notification-gateway-db.tgz" }
 )
 
 Set-Location $RootDir
@@ -530,6 +531,7 @@ function Invoke-Migrations {
     Invoke-MigrationCommand -Service "data-ingestion" -Arguments @("upgrade", "head")
     Invoke-MigrationCommand -Service "quant-engine" -Arguments @("upgrade", "head")
     Invoke-MigrationCommand -Service "portfolio-engine" -Arguments @("upgrade", "head")
+    Invoke-MigrationCommand -Service "notification-gateway" -Arguments @("upgrade", "head")
     if ($runningServices.Count -gt 0) {
         Invoke-Compose -Arguments @("up", "-d")
         Wait-ForServiceReadiness
@@ -737,7 +739,8 @@ function Update-DatabaseSchema([string[]]$Arguments) {
         "build",
         "data-ingestion",
         "quant-engine",
-        "portfolio-engine"
+        "portfolio-engine",
+        "notification-gateway"
     )
     if ([string]::IsNullOrWhiteSpace($backupDir)) {
         Backup-App @()
@@ -763,6 +766,9 @@ function Show-MigrationStatus([string[]]$Arguments) {
         -Arguments @("current", "--check-heads")
     Invoke-MigrationCommand `
         -Service "portfolio-engine" `
+        -Arguments @("current", "--check-heads")
+    Invoke-MigrationCommand `
+        -Service "notification-gateway" `
         -Arguments @("current", "--check-heads")
 }
 
@@ -1208,11 +1214,20 @@ function Restore-App([string[]]$Arguments) {
     else {
         Fail "Backup is missing manifest.json. Use --allow-legacy only for a trusted older backup."
     }
+    $restoreSpecs = [Collections.Generic.List[hashtable]]::new()
     foreach ($spec in $VolumeSpecs) {
         if (-not (Test-Path (Join-Path $backupDir $spec.File) -PathType Leaf)) {
+            if (
+                $spec.File -eq "notification-gateway-db.tgz" -and
+                ($verifiedManifest -or $allowLegacy)
+            ) {
+                Write-Output "Warning: backup predates notification destinations; preserving the current notification volume."
+                continue
+            }
             Fail "Backup is incomplete: missing $($spec.File)."
         }
         Test-Archive -BackupDir $backupDir -FileName $spec.File
+        $restoreSpecs.Add($spec)
     }
 
     $runningServices = @(
@@ -1228,8 +1243,8 @@ function Restore-App([string[]]$Arguments) {
     $restoreSucceeded = $false
 
     try {
-        for ($index = 0; $index -lt $VolumeSpecs.Count; $index++) {
-            $spec = $VolumeSpecs[$index]
+        for ($index = 0; $index -lt $restoreSpecs.Count; $index++) {
+            $spec = $restoreSpecs[$index]
             $liveVolumes.Add((Get-VolumeName -Service $spec.Service -Target $spec.Target))
             $stageVolume = "$restoreId-$index-stage"
             Invoke-Checked -File "docker" -Arguments @("volume", "create", $stageVolume)

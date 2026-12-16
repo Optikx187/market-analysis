@@ -265,14 +265,14 @@ not run `docker compose down --volumes` unless you intentionally want to
 delete the databases.
 
 `start` and `restart` never change a database schema. Data-ingestion,
-quant-engine, and portfolio-engine fail closed when their database is missing
-an Alembic revision or is not at the revision expected by the running image.
-Check all three stores with `migration-status`; use `migrate`, not `start`, to
-apply revisions.
+quant-engine, portfolio-engine, and notification-gateway fail closed when
+their database is missing an Alembic revision or is not at the revision
+expected by the running image. Check all four stores with `migration-status`;
+use `migrate`, not `start`, to apply revisions.
 
 ## Backup, restore, and upgrade
 
-Create a consistent backup of all three database volumes:
+Create a consistent backup of all four database volumes:
 
 ```bash
 ./manage backup
@@ -1267,13 +1267,19 @@ docker compose \
   -f docker-compose.yml \
   -f deploy/compose.single-node.yml \
   -f deploy/compose.postgresql.yml \
+  run --rm --no-deps notification-gateway python -m alembic upgrade head
+docker compose \
+  -f docker-compose.yml \
+  -f deploy/compose.single-node.yml \
+  -f deploy/compose.postgresql.yml \
   up -d
 ```
 
 This sets `MARKET_DATA_STORAGE_BACKEND=postgresql`,
 `RESEARCH_STORAGE_BACKEND=postgresql`, and
-`PORTFOLIO_STORAGE_BACKEND=postgresql`; starts PostgreSQL 16; mounts all three
-source SQLite volumes read-only; and gives research artifacts a separate
+`PORTFOLIO_STORAGE_BACKEND=postgresql`, and
+`NOTIFICATION_STORAGE_BACKEND=postgresql`; starts PostgreSQL 16; mounts all
+four source SQLite volumes read-only; and gives research artifacts a separate
 writable volume. It does not automatically import or cut over legacy data.
 Existing installations must first run the read-only import validation:
 
@@ -1345,7 +1351,7 @@ Run the isolated PostgreSQL research contract directly with:
 python scripts/verify_postgresql_research.py
 ```
 
-Validate all three service migration chains against one shared PostgreSQL 16
+Validate all four service migration chains against one shared PostgreSQL 16
 database with:
 
 ```bash

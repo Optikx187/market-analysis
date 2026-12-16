@@ -629,6 +629,72 @@ export interface TestNotificationResult {
 export const testNotifications = (message?: string) =>
   api.post<TestNotificationResult>("/notify/test", message ? { message } : {}).then((r) => r.data);
 
+export type NotificationProvider = "discord" | "telegram" | "slack" | "email" | "sms";
+
+export interface NotificationDestination {
+  id: string;
+  tenant_id: string;
+  user_key: string;
+  name: string;
+  provider: NotificationProvider;
+  enabled: boolean;
+  masked_configuration: Record<string, string>;
+  health_status: "unverified" | "healthy" | "degraded";
+  provider_metadata: Record<string, unknown>;
+  last_verified_at: string | null;
+  last_error_code: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface NotificationDestinationInput {
+  name: string;
+  provider: NotificationProvider;
+  enabled?: boolean;
+  configuration: Record<string, string | number>;
+}
+
+export const fetchNotificationDestinations = () =>
+  api
+    .get<NotificationDestination[]>("/notify/destinations")
+    .then((response) => response.data);
+
+export const createNotificationDestination = (
+  destination: NotificationDestinationInput,
+) =>
+  api
+    .post<NotificationDestination>("/notify/destinations", destination)
+    .then((response) => response.data);
+
+export const updateNotificationDestination = (
+  destinationId: string,
+  changes: {
+    name?: string;
+    enabled?: boolean;
+    configuration?: Record<string, string | number>;
+  },
+) =>
+  api
+    .patch<NotificationDestination>(
+      `/notify/destinations/${destinationId}`,
+      changes,
+    )
+    .then((response) => response.data);
+
+export const deleteNotificationDestination = async (
+  destinationId: string,
+): Promise<void> => {
+  await api.delete(`/notify/destinations/${destinationId}`);
+};
+
+export const verifyNotificationDestination = (destinationId: string) =>
+  api
+    .post<{
+      destination: NotificationDestination;
+      provider_message_id: string | null;
+    }>(`/notify/destinations/${destinationId}/verify`)
+    .then((response) => response.data);
+
 // Manual trade logging
 export interface ManualTradeInput {
   ticker: string;

@@ -3787,6 +3787,8 @@ TENANT_RESOURCE_PERMISSIONS = frozenset({
     "watchlist.write",
     "price_alerts.read",
     "price_alerts.write",
+    "notifications.read",
+    "notifications.write",
 })
 
 
@@ -3802,7 +3804,12 @@ async def internal_organization_authorization(
     caller: Optional[str] = Depends(_require_internal_service),
     db: AsyncSession = Depends(get_db),
 ):
-    if caller not in {None, "data-ingestion", "quant-engine"}:
+    if caller not in {
+        None,
+        "data-ingestion",
+        "quant-engine",
+        "notification-gateway",
+    }:
         raise HTTPException(
             403,
             "Caller is not permitted to authorize tenant resources",

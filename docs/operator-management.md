@@ -42,7 +42,7 @@ Set-Location market-analysis
 Installation performs Docker and Compose preflight checks, copies
 `.env.example` when needed, generates required encryption and operator secrets
 without displaying them, validates Compose, builds migration-capable images,
-creates and verifies a recovery point, upgrades all three service-owned
+creates and verifies a recovery point, upgrades all four service-owned
 databases to their configured heads, starts the services, and waits for
 internal readiness.
 
@@ -141,10 +141,10 @@ the corrective action or follow-up command.
 
 ## Database migrations
 
-Data-ingestion, quant-engine, and portfolio-engine each own an independent
-Alembic revision history and SQLite volume. Application startup only validates
-the revision table; it never creates tables, adds columns, or repairs indexes
-while accepting requests.
+Data-ingestion, quant-engine, portfolio-engine, and notification-gateway each
+own an independent Alembic revision history and SQLite volume. Application
+startup only validates the revision table; it never creates tables, adds
+columns, or repairs indexes while accepting requests.
 
 Report current and expected heads:
 
@@ -169,11 +169,11 @@ ahead of the image. To apply pending revisions:
 
 The migration workflow:
 
-1. creates a backup of all three named volumes;
+1. creates a backup of all four named volumes;
 2. verifies archive checksums, SQLite integrity, schemas, and record counts;
 3. stops the services that were running;
 4. applies `alembic upgrade head` independently in data-ingestion,
-   quant-engine, and portfolio-engine;
+   quant-engine, portfolio-engine, and notification-gateway;
 5. restarts and verifies the prior deployment after all revisions succeed.
 
 Use `--backup-dir DIRECTORY` to retain the pre-migration recovery point at a
@@ -186,6 +186,17 @@ databases. Portfolio migration reconciliation adds historical fields, assigns
 the default user scope to legacy rows, deduplicates legacy portfolio rows,
 backfills closed-trade attribution values, and preserves paper-order,
 action-item, dashboard, alert, and live-execution records.
+
+The notification baseline creates tenant-owned destinations and separate
+encrypted secret bindings. Existing global provider credentials remain in the
+Portfolio Engine credential store and continue to serve the legacy broadcast
+path; they are not copied into destinations automatically. This keeps rollback
+additive: return to the prior image to use the global configuration again while
+retaining the notification volume for a later upgrade. Do not delete the
+notification volume or encryption keys. Restoring a verified version 2 backup
+restores destinations and encrypted bindings together. A trusted version 1
+legacy backup has no notification archive, so `--allow-legacy` preserves the
+current notification volume and reports that decision.
 
 ### Supported migration states
 
@@ -263,7 +274,7 @@ Restore only from a trusted backup created by the same command:
 .\manage.ps1 restore C:\secure\market-analysis-before-upgrade
 ```
 
-Restore stops the deployment, replaces all three persistent volume contents,
+Restore stops the deployment, replaces all four persistent volume contents,
 starts the application, and verifies readiness. Before downtime, it verifies
 archive checksums, inventories, schemas, integrity, and record counts. It then
 reconciles each staged volume against the same manifest before replacing live

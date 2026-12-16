@@ -96,6 +96,7 @@ IMAGES = {
     "data": f"market-analysis-data-shared-test:{TOKEN}",
     "research": f"market-analysis-research-shared-test:{TOKEN}",
     "portfolio": f"market-analysis-portfolio-shared-test:{TOKEN}",
+    "notifications": f"market-analysis-notifications-shared-test:{TOKEN}",
 }
 
 
@@ -133,11 +134,20 @@ def main() -> int:
                 "00000000-0000-7000-8000-000000000001"
             ),
         },
+        "notifications": {
+            "NOTIFICATION_DATABASE_URL": async_database_url,
+            "NOTIFICATION_STORAGE_BACKEND": "postgresql",
+            "NOTIFICATION_MODE": "fake",
+            "CREDENTIAL_ENCRYPTION_KEYS": (
+                "MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA="
+            ),
+        },
     }
     service_paths = {
         "data": "services/data-ingestion",
         "research": "services/quant-engine",
         "portfolio": "services/portfolio-engine",
+        "notifications": ".",
     }
     validation_commands = {
         "data": (
@@ -157,6 +167,12 @@ def main() -> int:
             "python",
             "-c",
             "import asyncio; from app.migration_state import validate_schema; "
+            "asyncio.run(validate_schema())",
+        ),
+        "notifications": (
+            "python",
+            "-c",
+            "import asyncio; from migration_state import validate_schema; "
             "asyncio.run(validate_schema())",
         ),
     }
@@ -180,19 +196,16 @@ def main() -> int:
         started = True
         wait_for_postgresql(CONTAINER_NAME)
         for service, image in IMAGES.items():
-            run(
-                [
-                    "docker",
-                    "build",
-                    "--quiet",
-                    "--tag",
-                    image,
-                    service_paths[service],
-                ]
-            )
+            build_command = ["docker", "build", "--quiet", "--tag", image]
+            if service == "notifications":
+                build_command.extend(
+                    ["--file", "services/notification-gateway/Dockerfile"]
+                )
+            build_command.append(service_paths[service])
+            run(build_command)
             built_images.append(image)
         for _attempt in range(2):
-            for service in ("data", "research", "portfolio"):
+            for service in ("data", "research", "portfolio", "notifications"):
                 run(
                     container_command(
                         IMAGES[service],
@@ -204,7 +217,7 @@ def main() -> int:
                         "head",
                     )
                 )
-        for service in ("data", "research", "portfolio"):
+        for service in ("data", "research", "portfolio", "notifications"):
             run(
                 container_command(
                     IMAGES[service],
@@ -229,11 +242,14 @@ def main() -> int:
                 "UNION ALL SELECT 'research=' || version_num "
                 "FROM alembic_version_research "
                 "UNION ALL SELECT 'portfolio=' || version_num "
-                "FROM alembic_version_portfolio ORDER BY 1",
+                "FROM alembic_version_portfolio "
+                "UNION ALL SELECT 'notifications=' || version_num "
+                "FROM alembic_version_notifications ORDER BY 1",
             ]
         ).stdout.strip().splitlines()
         expected = [
             "data=0005_data",
+            "notifications=0001_notifications",
             "portfolio=0003_portfolio",
             "research=0007_research",
         ]
@@ -243,7 +259,8 @@ def main() -> int:
             )
         print(
             "Shared PostgreSQL migration verification passed: independent "
-            "data, research, and portfolio revision tables are current and "
+            "data, research, portfolio, and notification revision tables "
+            "are current and "
             "repeatable."
         )
         return 0
