@@ -784,9 +784,6 @@ function Show-MigrationStatus([string[]]$Arguments) {
     Invoke-MigrationCommand `
         -Service "notification-gateway" `
         -Arguments @("current", "--check-heads")
-    Invoke-MigrationCommand `
-        -Service "notification-gateway" `
-        -Arguments @("current", "--check-heads")
 }
 
 function Wait-ForPostgresql {
@@ -900,6 +897,9 @@ function Import-Postgresql([string[]]$Arguments) {
         -Arguments @("current", "--check-heads")
     Invoke-MigrationCommand `
         -Service "portfolio-engine" `
+        -Arguments @("current", "--check-heads")
+    Invoke-MigrationCommand `
+        -Service "notification-gateway" `
         -Arguments @("current", "--check-heads")
 
     $timestamp = [DateTime]::UtcNow.ToString("yyyyMMddTHHmmssZ")
