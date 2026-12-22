@@ -52,6 +52,10 @@ def _uuid(value: object) -> str:
     return str(uuid.UUID(str(value)))
 
 
+def _tenant(row: dict[str, object]) -> str:
+    return _uuid(row["tenant_id"])
+
+
 def _insert(
     target: Target,
     table: str,
@@ -208,7 +212,7 @@ def import_scanner_state(
             "next_run_at",
         ),
         transform=lambda row: {
-            "tenant_id": target.tenant_id,
+            "tenant_id": _tenant(row),
             "user_key": _user(target, row, user_map),
             "scanner_key": str(row["scanner_key"]),
             "enabled": bool(row["enabled"]),
@@ -221,6 +225,7 @@ def import_scanner_state(
 
     def run(row: dict[str, object]) -> dict[str, object]:
         run_id = _uuid(row["run_id"])
+        tenant_id = _tenant(row)
         user_key = _user(target, row, user_map)
         target.mapping(
             source_store="research",
@@ -254,12 +259,12 @@ def import_scanner_state(
                         "scanner result tenant is not a valid UUID"
                     ) from error
             result["_audience"] = {
-                "tenant_id": target.tenant_id,
+                "tenant_id": tenant_id,
                 "user_key": user_key,
             }
         return {
             "run_id": run_id,
-            "tenant_id": target.tenant_id,
+            "tenant_id": tenant_id,
             "user_key": user_key,
             "scanner_key": str(row["scanner_key"]),
             "idempotency_key": str(row["idempotency_key"]),
@@ -304,7 +309,7 @@ def import_scanner_state(
         conflict_columns=("tenant_id", "user_key", "opportunity_id"),
         compare_columns=("action", "state_json"),
         transform=lambda row: {
-            "tenant_id": target.tenant_id,
+            "tenant_id": _tenant(row),
             "user_key": _user(target, row, user_map),
             "opportunity_id": str(row["opportunity_id"]),
             "action": str(row["action"]),
@@ -320,7 +325,7 @@ def import_scanner_state(
         conflict_columns=("tenant_id", "user_key", "idempotency_key"),
         compare_columns=("run_id", "opportunity_id", "status"),
         transform=lambda row: {
-            "tenant_id": target.tenant_id,
+            "tenant_id": _tenant(row),
             "user_key": _user(target, row, user_map),
             "idempotency_key": str(row["idempotency_key"]),
             "run_id": _uuid(row["run_id"]),

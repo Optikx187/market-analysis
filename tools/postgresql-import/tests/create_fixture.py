@@ -175,7 +175,7 @@ def seed_research(root: Path) -> None:
         connection,
         "scanner_configs",
         {
-            "tenant_id": TENANT_ID,
+            "tenant_id": OWNER_ORGANIZATION_ID,
             "user_key": "1",
             "scanner_key": "market-opportunity-scan",
             "enabled": 1,
@@ -187,10 +187,24 @@ def seed_research(root: Path) -> None:
     )
     insert(
         connection,
+        "scanner_configs",
+        {
+            "tenant_id": SECOND_ORGANIZATION_ID,
+            "user_key": "1",
+            "scanner_key": "market-opportunity-scan",
+            "enabled": 0,
+            "interval_minutes": 60,
+            "market_hours_only": 0,
+            "next_run_at": "2026-01-04T15:30:00+00:00",
+            "updated_at": "2026-01-04T15:00:00+00:00",
+        },
+    )
+    insert(
+        connection,
         "scanner_runs",
         {
             "run_id": scanner_run_id,
-            "tenant_id": TENANT_ID,
+            "tenant_id": OWNER_ORGANIZATION_ID,
             "user_key": "1",
             "scanner_key": "market-opportunity-scan",
             "idempotency_key": "scheduled:fixture",
@@ -223,7 +237,7 @@ def seed_research(root: Path) -> None:
         connection,
         "scanner_opportunity_actions",
         {
-            "tenant_id": TENANT_ID,
+            "tenant_id": OWNER_ORGANIZATION_ID,
             "user_key": "1",
             "opportunity_id": "AAPL:BUY",
             "action": "approve",
@@ -240,7 +254,7 @@ def seed_research(root: Path) -> None:
         connection,
         "scanner_notification_receipts",
         {
-            "tenant_id": TENANT_ID,
+            "tenant_id": OWNER_ORGANIZATION_ID,
             "user_key": "1",
             "idempotency_key": "signal:AAPL:BUY:fixture",
             "run_id": scanner_run_id,

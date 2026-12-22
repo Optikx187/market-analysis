@@ -610,11 +610,14 @@ def main() -> int:
             psql(
                 postgres,
                 "import_test",
-                "SELECT enabled || '|' || interval_minutes || '|' || "
-                "market_hours_only FROM research.scanner_configs",
+                "SELECT string_agg("
+                "tenant_id::text || '|' || enabled || '|' || "
+                "interval_minutes || '|' || market_hours_only, "
+                "',' ORDER BY tenant_id) FROM research.scanner_configs",
             ),
-            "true|30|true",
-            "scanner configuration reconciliation",
+            "11111111-1111-4111-8111-111111111111|true|30|true,"
+            "22222222-2222-4222-8222-222222222222|false|60|false",
+            "multi-tenant scanner configuration reconciliation",
         )
         assert_equal(
             psql(
@@ -623,32 +626,36 @@ def main() -> int:
                 "SELECT status || '|' || attempt_count || '|' || "
                 "(result_json->>'signals_found') || '|' || "
                 "(r.user_key <> '1') || '|' || "
+                "(r.tenant_id = "
+                "'11111111-1111-4111-8111-111111111111'::uuid) || '|' || "
                 "((result_json #>> '{_audience,user_key}') = "
                 "r.user_key) || '|' || "
                 "((result_json #>> '{_audience,tenant_id}') = "
                 "r.tenant_id::text) "
                 "FROM research.scanner_runs r",
             ),
-            "completed|1|1|true|true|true",
+            "completed|1|1|true|true|true|true",
             "scanner run reconciliation",
         )
         assert_equal(
             psql(
                 postgres,
                 "import_test",
-                "SELECT action || '|' || (state_json->>'user_decision') "
+                "SELECT tenant_id::text || '|' || action || '|' || "
+                "(state_json->>'user_decision') "
                 "FROM research.scanner_opportunity_actions",
             ),
-            "approve|approved",
+            "11111111-1111-4111-8111-111111111111|approve|approved",
             "scanner action reconciliation",
         )
         assert_equal(
             psql(
                 postgres,
                 "import_test",
-                "SELECT status FROM research.scanner_notification_receipts",
+                "SELECT tenant_id::text || '|' || status "
+                "FROM research.scanner_notification_receipts",
             ),
-            "sent",
+            "11111111-1111-4111-8111-111111111111|sent",
             "scanner notification idempotency reconciliation",
         )
         assert_equal(
