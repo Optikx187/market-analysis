@@ -33,7 +33,8 @@ feature-gated PostgreSQL adapters:
 - scheduled scans run only in dedicated `quant-scanner-worker` containers;
 - watchlists and price alerts are tenant/user scoped while the global asset
   catalog and market candles remain shared;
-- there is no durable notification queue or multi-destination routing model;
+- tenant-owned notification destinations and deterministic routing previews
+  are durable, but delivery workers and retry/dead-letter queues are separate;
 - only the frontend/nginx edge is published on the host; backend services stay
   private to the Compose network.
 
@@ -757,7 +758,8 @@ Existing users receive an owned default organization during migration. The
 organization migration is additive; rollback requires restoring the verified
 pre-migration backup so membership and access-audit history are not silently
 discarded. Organization roles are now available, while subscription plans,
-quotas, and tenant-owned notification destinations remain future work.
+quotas remain future work. Notification destinations and routing rules are
+owned by the active organization and use the same deny-by-default roles.
 
 Existing global watchlists and price alerts require an explicit owner decision
 before an authenticated upgrade:
@@ -838,17 +840,27 @@ Supported transports:
 - SMTP email;
 - Twilio SMS.
 
-Configure credentials through Settings or the setup wizard. Use **Send Test Notification** before relying on a channel.
+Configure tenant-owned destinations under **Settings → Workspace notification
+destinations**. Secrets are encrypted and masked after save. Use each
+destination's **Verify** action before selecting it in a route.
 
-Current routing behavior broadcasts eligible events to every configured and enabled channel. Each provider currently has one global destination, not multiple per-user or per-strategy routes.
+Under **Workspace notification routing**, rules are evaluated by ascending
+priority and the first matching rule wins. Rules can select event type,
+analysis module, severity, ticker, tag, strategy, and horizon and route one
+event to multiple destinations. Workspace quiet hours use an explicit IANA
+timezone; critical bypass behavior, cooldown, deduplication windows, and safe
+unmatched-event behavior are explicit. **Preview routing** explains the rule,
+destinations, quiet-hours decision, cooldown, and deduplication key without
+sending a notification.
 
 Current reliability limitations:
 
 - delivery is synchronous;
 - failed sends are logged but not durably queued for retry;
-- channel toggles reset to environment defaults after gateway restart;
+- the legacy global test/broadcast endpoints still use environment channels;
 - Telegram reply history is in memory;
-- multi-channel Discord routing is not yet implemented.
+- routing decisions are not delivered until the durable delivery worker is
+  enabled in a later change.
 
 These limitations should be addressed before operating multiple tracker clusters or selling notification service tiers.
 
@@ -1294,7 +1306,7 @@ Existing installations must first run the read-only import validation:
 ```
 
 The command freezes the SQLite services while it fingerprints and validates
-all three sources, starts an isolated PostgreSQL target, applies every
+all four sources, starts an isolated PostgreSQL target, applies every
 service-owned migration, and writes a JSON report under
 `migration-reports/`. It assumes naive historical SQLite timestamps are UTC,
 reports every conversion, and rejects invalid decimals, orphans, conflicting

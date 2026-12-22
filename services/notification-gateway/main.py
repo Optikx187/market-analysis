@@ -27,6 +27,7 @@ from service_auth import (
     validate_service_auth_configuration,
 )
 from migration_state import validate_schema
+from routing import router as routing_router
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -128,6 +129,7 @@ app.add_middleware(
     max_body_bytes=settings.INTERNAL_MAX_REQUEST_BODY_BYTES,
 )
 app.include_router(destination_router)
+app.include_router(routing_router)
 
 
 @app.exception_handler(RequestValidationError)

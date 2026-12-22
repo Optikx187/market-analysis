@@ -695,6 +695,140 @@ export const verifyNotificationDestination = (destinationId: string) =>
     }>(`/notify/destinations/${destinationId}/verify`)
     .then((response) => response.data);
 
+export interface NotificationRoutingConditions {
+  event_types: string[];
+  analysis_modules: string[];
+  severities: string[];
+  tickers: string[];
+  tags: string[];
+  strategies: string[];
+  horizons: string[];
+}
+
+export interface NotificationRoutingPolicy {
+  tenant_id: string;
+  user_key: string;
+  unmatched_behavior: "drop" | "default_destinations";
+  default_destination_ids: string[];
+  timezone: string;
+  quiet_hours_start: string | null;
+  quiet_hours_end: string | null;
+  critical_bypass_quiet_hours: boolean;
+  cooldown_seconds: number;
+  deduplication_window_seconds: number;
+  created_at: string | null;
+  updated_at: string | null;
+}
+
+export interface NotificationRoutingRule {
+  id: string;
+  tenant_id: string;
+  user_key: string;
+  name: string;
+  priority: number;
+  enabled: boolean;
+  conditions: NotificationRoutingConditions;
+  destination_ids: string[];
+  cooldown_seconds: number | null;
+  deduplication_window_seconds: number | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface NotificationRoutingConfiguration {
+  policy: NotificationRoutingPolicy;
+  rules: NotificationRoutingRule[];
+}
+
+export interface NotificationRoutingPreview {
+  outcome: "route" | "drop" | "suppressed";
+  matched_rule_id: string | null;
+  matched_rule_name: string | null;
+  destinations: Array<{ id: string; name: string; provider: string }>;
+  explanations: Array<{
+    rule_id: string;
+    name: string;
+    priority: number;
+    matched: boolean;
+    reasons: string[];
+  }>;
+  quiet_hours_active: boolean;
+  critical_bypass_applied: boolean;
+  cooldown_seconds: number;
+  deduplication_window_seconds: number;
+  deduplication_key: string;
+  reason: string;
+}
+
+export const fetchNotificationRouting = () =>
+  api
+    .get<NotificationRoutingConfiguration>("/notify/routes")
+    .then((response) => response.data);
+
+export const updateNotificationRoutingPolicy = (
+  policy: Omit<
+    NotificationRoutingPolicy,
+    "tenant_id" | "user_key" | "created_at" | "updated_at"
+  >,
+) =>
+  api
+    .put<NotificationRoutingPolicy>("/notify/routes/policy", policy)
+    .then((response) => response.data);
+
+export const createNotificationRoutingRule = (
+  rule: {
+    name: string;
+    priority: number;
+    enabled?: boolean;
+    conditions: NotificationRoutingConditions;
+    destination_ids: string[];
+    cooldown_seconds?: number | null;
+    deduplication_window_seconds?: number | null;
+  },
+) =>
+  api
+    .post<NotificationRoutingRule>("/notify/routes/rules", rule)
+    .then((response) => response.data);
+
+export const updateNotificationRoutingRule = (
+  ruleId: string,
+  changes: Partial<{
+    name: string;
+    priority: number;
+    enabled: boolean;
+    conditions: NotificationRoutingConditions;
+    destination_ids: string[];
+    cooldown_seconds: number | null;
+    deduplication_window_seconds: number | null;
+  }>,
+) =>
+  api
+    .patch<NotificationRoutingRule>(`/notify/routes/rules/${ruleId}`, changes)
+    .then((response) => response.data);
+
+export const deleteNotificationRoutingRule = async (
+  ruleId: string,
+): Promise<void> => {
+  await api.delete(`/notify/routes/rules/${ruleId}`);
+};
+
+export const previewNotificationRouting = (
+  event: {
+    event_type: string;
+    analysis_module?: string;
+    severity: string;
+    ticker?: string;
+    tags?: string[];
+    strategy?: string;
+    horizon?: string;
+    occurred_at?: string;
+    deduplication_key?: string;
+  },
+) =>
+  api
+    .post<NotificationRoutingPreview>("/notify/routes/preview", event)
+    .then((response) => response.data);
+
 // Manual trade logging
 export interface ManualTradeInput {
   ticker: string;

@@ -9,7 +9,55 @@ from importer.common import ReadOnlySQLite, checksum, source_key, utc_datetime
 from importer.report import ImportReport
 from importer.target import Target
 
-TABLE_ORDER = ("destinations", "destination_secret_bindings")
+TABLE_ORDER = (
+    "destinations",
+    "destination_secret_bindings",
+    "routing_policies",
+    "routing_rules",
+    "routing_rule_destinations",
+    "routing_default_destinations",
+)
+
+TABLE_KEYS = {
+    "destinations": ("id",),
+    "destination_secret_bindings": ("id",),
+    "routing_policies": ("tenant_id",),
+    "routing_rules": ("id",),
+    "routing_rule_destinations": (
+        "rule_id",
+        "destination_id",
+        "tenant_id",
+    ),
+    "routing_default_destinations": ("tenant_id", "destination_id"),
+}
+
+EXPECTED_COLUMNS = {
+    "destinations": {
+        "id", "tenant_id", "user_key", "name", "provider", "enabled",
+        "secret_reference", "masked_configuration", "health_status",
+        "provider_metadata", "last_verified_at", "last_error_code",
+        "created_at", "updated_at",
+    },
+    "destination_secret_bindings": {
+        "id", "tenant_id", "destination_id", "ciphertext", "created_at",
+        "updated_at",
+    },
+    "routing_policies": {
+        "tenant_id", "user_key", "unmatched_behavior", "timezone",
+        "quiet_hours_start", "quiet_hours_end",
+        "critical_bypass_quiet_hours", "cooldown_seconds",
+        "deduplication_window_seconds", "created_at", "updated_at",
+    },
+    "routing_rules": {
+        "id", "tenant_id", "user_key", "name", "priority", "enabled",
+        "conditions", "cooldown_seconds", "deduplication_window_seconds",
+        "created_at", "updated_at",
+    },
+    "routing_rule_destinations": {
+        "rule_id", "destination_id", "tenant_id",
+    },
+    "routing_default_destinations": {"tenant_id", "destination_id"},
+}
 
 
 def _json_value(value: object) -> object:
@@ -23,13 +71,19 @@ def _transform_row(
     row: dict[str, object],
 ) -> dict[str, object]:
     values = dict(row)
-    for field in ("id", "tenant_id", "destination_id", "secret_reference"):
+    for field in (
+        "id",
+        "tenant_id",
+        "destination_id",
+        "secret_reference",
+        "rule_id",
+    ):
         if field in values and values[field] is not None:
             values[field] = str(uuid.UUID(str(values[field])))
-    for field in ("masked_configuration", "provider_metadata"):
+    for field in ("masked_configuration", "provider_metadata", "conditions"):
         if field in values:
             values[field] = _json_value(values[field])
-    for field in ("enabled",):
+    for field in ("enabled", "critical_bypass_quiet_hours"):
         if field in values:
             values[field] = bool(values[field])
     for field in (
@@ -39,32 +93,7 @@ def _transform_row(
     ):
         if values.get(field) is not None:
             values[field] = utc_datetime(values[field])[0]
-    if source_table == "destination_secret_bindings":
-        expected = {
-            "id",
-            "tenant_id",
-            "destination_id",
-            "ciphertext",
-            "created_at",
-            "updated_at",
-        }
-    else:
-        expected = {
-            "id",
-            "tenant_id",
-            "user_key",
-            "name",
-            "provider",
-            "enabled",
-            "secret_reference",
-            "masked_configuration",
-            "health_status",
-            "provider_metadata",
-            "last_verified_at",
-            "last_error_code",
-            "created_at",
-            "updated_at",
-        }
+    expected = EXPECTED_COLUMNS[source_table]
     unexpected = set(values) - expected
     if unexpected:
         raise ValueError(
@@ -105,12 +134,15 @@ def import_notifications(
             try:
                 values = _transform_row(source_table, row)
                 transformed_rows.append(values)
+                key_values = {
+                    column: values[column]
+                    for column in TABLE_KEYS[source_table]
+                }
                 existing = (
-                    target.fetch_by_id(
+                    target.fetch_by_columns(
                         "notifications",
                         source_table,
-                        "id",
-                        values["id"],
+                        key_values,
                     )
                     if target.mode == "apply"
                     else None
@@ -120,6 +152,7 @@ def import_notifications(
                     for field in (
                         "masked_configuration",
                         "provider_metadata",
+                        "conditions",
                     ):
                         if field in persisted_values:
                             persisted_values[field] = Jsonb(
@@ -141,7 +174,8 @@ def import_notifications(
                     }
                     if checksum(comparable) != checksum(values):
                         raise ValueError(
-                            f"target row conflicts for id {row.get('id')}"
+                            "target row conflicts for key "
+                            f"{source_key(key_values)}"
                         )
                     table_report.skipped_rows += 1
             except (KeyError, TypeError, ValueError) as error:
@@ -164,7 +198,14 @@ def import_notifications(
             source_table=source_table,
             status="failed" if table_report.conflict_rows else "completed",
             last_source_key=(
-                source_key(rows[-1]["id"]) if rows else None
+                source_key(
+                    {
+                        column: rows[-1][column]
+                        for column in TABLE_KEYS[source_table]
+                    }
+                )
+                if rows
+                else None
             ),
             source_rows=table_report.source_rows,
             imported_rows=table_report.imported_rows,
