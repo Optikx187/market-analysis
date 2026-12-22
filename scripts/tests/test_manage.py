@@ -455,6 +455,11 @@ class ManageCommandTest(unittest.TestCase):
             "--accept-deferred market.price_alerts",
             log,
         )
+        self.assertIn(
+            "--notification-sqlite "
+            "/sources/notifications/notifications.db",
+            log,
+        )
         self.assertNotIn("--apply", log)
         self.assertNotIn("/backup/manifest.json", log)
         self.assertIn("compose stop data-ingestion portfolio-engine", log)

@@ -299,6 +299,11 @@ exit 0
         $commandLogContents.Contains("--dry-run")
     ) "PostgreSQL import did not default to dry-run mode."
     Assert-True (
+        $commandLogContents.Contains(
+            "--notification-sqlite /sources/notifications/notifications.db"
+        )
+    ) "PostgreSQL import used the wrong notification database path."
+    Assert-True (
         -not $commandLogContents.Contains("--apply")
     ) "PostgreSQL import dry run unexpectedly applied writes."
 

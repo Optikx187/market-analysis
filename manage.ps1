@@ -962,7 +962,7 @@ function Import-Postgresql([string[]]$Arguments) {
             "--research-sqlite", "/sources/research/backtests.db",
             "--portfolio-sqlite", "/sources/portfolio/portfolio.db",
             "--notification-sqlite",
-            "/sources/notifications/notification_gateway.db",
+            "/sources/notifications/notifications.db",
             "--research-source-root", "/sources/research",
             "--research-target-artifact-root", "/target/research-artifacts",
             "--research-runtime-artifact-root", "/app/artifacts",
