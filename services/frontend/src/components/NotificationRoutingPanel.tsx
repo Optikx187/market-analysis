@@ -122,7 +122,27 @@ export default function NotificationRoutingPanel({
     void load();
     const refreshDestinations = () => {
       void fetchNotificationDestinations()
-        .then(setDestinations)
+        .then((nextDestinations) => {
+          const availableIds = new Set(
+            nextDestinations.map((destination) => destination.id),
+          );
+          setDestinations(nextDestinations);
+          setPolicy((current) => ({
+            ...current,
+            default_destination_ids: current.default_destination_ids.filter(
+              (id) => availableIds.has(id),
+            ),
+          }));
+          setRuleDestinationIds((current) =>
+            current.filter((id) => availableIds.has(id)),
+          );
+          setRules((current) => current.map((rule) => ({
+            ...rule,
+            destination_ids: rule.destination_ids.filter(
+              (id) => availableIds.has(id),
+            ),
+          })));
+        })
         .catch((error) => setMessage({
           type: "error",
           text: apiErrorMessage(
