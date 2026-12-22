@@ -80,11 +80,16 @@ def verified_backup(path_value: str | None) -> Path:
         raise ValueError("--verified-backup-manifest is required for --apply")
     path = Path(path_value).resolve()
     payload = json.loads(path.read_text())
-    if payload.get("format_version") != 1:
-        raise ValueError("backup manifest format_version must be 1")
+    format_version = payload.get("format_version")
+    expected_volumes = {1: 3, 2: 4}.get(format_version)
+    if expected_volumes is None:
+        raise ValueError("backup manifest format_version must be 1 or 2")
     volumes = payload.get("volumes")
-    if not isinstance(volumes, list) or len(volumes) != 3:
-        raise ValueError("backup manifest must describe all three source volumes")
+    if not isinstance(volumes, list) or len(volumes) != expected_volumes:
+        raise ValueError(
+            "backup manifest must describe all "
+            f"{expected_volumes} source volumes"
+        )
     for volume in volumes:
         if (
             not isinstance(volume, dict)
