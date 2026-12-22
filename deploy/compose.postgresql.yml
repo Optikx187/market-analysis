@@ -142,6 +142,10 @@ services:
         target: /sources/portfolio
         read_only: true
       - type: volume
+        source: notification-gateway-db
+        target: /sources/notifications
+        read_only: true
+      - type: volume
         source: research-artifacts
         target: /target/research-artifacts
     networks:

@@ -7,6 +7,7 @@ from pathlib import Path
 
 from importer.common import ReadOnlySQLite, canonical_json, checksum
 from importer.market import import_market
+from importer.notifications import import_notifications
 from importer.portfolio import import_portfolio, preallocate_mappings
 from importer.report import ImportReport
 from importer.research import import_research
@@ -16,6 +17,7 @@ EXPECTED_REVISIONS = {
     "market": "0005_data",
     "research": "0007_research",
     "portfolio": "0003_portfolio",
+    "notifications": "0001_notifications",
 }
 
 DOMAIN_TABLES = {
@@ -53,6 +55,10 @@ DOMAIN_TABLES = {
         "live_orders",
         "live_order_fills",
         "live_execution_audit",
+    ),
+    "notifications": (
+        "destinations",
+        "destination_secret_bindings",
     ),
 }
 
@@ -119,6 +125,10 @@ def run_import(
         "research": ReadOnlySQLite(Path(args.research_sqlite)),
         "portfolio": ReadOnlySQLite(Path(args.portfolio_sqlite)),
     }
+    if args.notification_sqlite:
+        sources["notifications"] = ReadOnlySQLite(
+            Path(args.notification_sqlite)
+        )
     fingerprint, fingerprint_sha256 = source_fingerprint(sources)
     user_map = parse_mapping(args.user_map)
     accepted_deferred = set(args.accept_deferred or [])
@@ -200,6 +210,12 @@ def run_import(
             user_map=user_map,
             stop_after_table=args.stop_after_table if mode == "apply" else None,
         )
+        if "notifications" in sources:
+            import_notifications(
+                sources["notifications"],
+                target,
+                report,
+            )
         for name, source in sources.items():
             try:
                 source.assert_unchanged()
@@ -271,6 +287,7 @@ def parser() -> argparse.ArgumentParser:
     result.add_argument("--market-sqlite", required=True)
     result.add_argument("--research-sqlite", required=True)
     result.add_argument("--portfolio-sqlite", required=True)
+    result.add_argument("--notification-sqlite")
     result.add_argument("--research-source-root", required=True)
     result.add_argument("--research-target-artifact-root", required=True)
     result.add_argument(

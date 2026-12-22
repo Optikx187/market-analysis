@@ -128,6 +128,15 @@ def migrate_target(
             "CREDENTIAL_ENCRYPTION_KEYS": "fixture-only",
         },
     )
+    docker_migration(
+        images["notifications"],
+        network,
+        {
+            "NOTIFICATION_DATABASE_URL": async_url,
+            "NOTIFICATION_STORAGE_BACKEND": "postgresql",
+            "CREDENTIAL_ENCRYPTION_KEYS": "fixture-only",
+        },
+    )
 
 
 def migrate_sqlite(
@@ -160,6 +169,17 @@ def migrate_sqlite(
             {
                 "DATABASE_URL": "sqlite+aiosqlite:////fixture/portfolio.db",
                 "PORTFOLIO_STORAGE_BACKEND": "sqlite-transition",
+                "CREDENTIAL_ENCRYPTION_KEYS": "fixture-only",
+            },
+        ),
+        (
+            images["notifications"],
+            fixture / "notifications",
+            {
+                "NOTIFICATION_DATABASE_URL": (
+                    "sqlite+aiosqlite:////fixture/notification_gateway.db"
+                ),
+                "NOTIFICATION_STORAGE_BACKEND": "sqlite-transition",
                 "CREDENTIAL_ENCRYPTION_KEYS": "fixture-only",
             },
         ),
@@ -205,6 +225,8 @@ def runner(
         "--volume",
         f"{fixture / 'portfolio'}:/sources/portfolio:ro",
         "--volume",
+        f"{fixture / 'notifications'}:/sources/notifications:ro",
+        "--volume",
         f"{fixture / 'target-artifacts'}:/target/research-artifacts",
         "--volume",
         f"{fixture / 'backup'}:/backup:ro",
@@ -215,6 +237,8 @@ def runner(
         "/sources/research/backtests.db",
         "--portfolio-sqlite",
         "/sources/portfolio/portfolio.db",
+        "--notification-sqlite",
+        "/sources/notifications/notification_gateway.db",
         "--research-source-root",
         "/sources/research",
         "--research-target-artifact-root",
@@ -272,6 +296,7 @@ def main() -> int:
         "data": f"market-import-data:{suffix}",
         "research": f"market-import-research:{suffix}",
         "portfolio": f"market-import-portfolio:{suffix}",
+        "notifications": f"market-import-notifications:{suffix}",
         "runner": f"market-import-runner:{suffix}",
     }
     started = False
@@ -282,6 +307,7 @@ def main() -> int:
             workspace / "market",
             workspace / "research" / "artifacts",
             workspace / "portfolio",
+            workspace / "notifications",
             workspace / "target-artifacts",
             workspace / "backup",
         ):
@@ -311,6 +337,17 @@ def main() -> int:
                 "-t",
                 images["portfolio"],
                 str(ROOT / "services" / "portfolio-engine"),
+            ]
+        )
+        run(
+            [
+                "docker",
+                "build",
+                "-t",
+                images["notifications"],
+                "--file",
+                str(ROOT / "services" / "notification-gateway" / "Dockerfile"),
+                str(ROOT),
             ]
         )
         run(
@@ -357,15 +394,16 @@ def main() -> int:
             workspace / "market" / "data_ingestion.db",
             workspace / "research" / "backtests.db",
             workspace / "portfolio" / "portfolio.db",
+            workspace / "notifications" / "notification_gateway.db",
         )
         source_hashes = {path: sha256(path) for path in sources}
         (workspace / "backup" / "manifest.json").write_text(
             json.dumps(
                 {
-                    "format_version": 1,
+                    "format_version": 2,
                     "volumes": [
                         {"archive_sha256": character * 64}
-                        for character in ("a", "b", "c")
+                        for character in ("a", "b", "c", "d")
                     ],
                 }
             )
@@ -667,6 +705,21 @@ def main() -> int:
             "22222222-2222-4222-8222-222222222222",
             "recommendation audience reconciliation",
         )
+        assert_equal(
+            psql(
+                postgres,
+                "import_test",
+                "SELECT destination.tenant_id::text || '|' || "
+                "destination.name || '|' || destination.provider || '|' || "
+                "destination.health_status || '|' || secret.ciphertext "
+                "FROM notifications.destinations AS destination "
+                "JOIN notifications.destination_secret_bindings AS secret "
+                "ON secret.destination_id = destination.id",
+            ),
+            "11111111-1111-4111-8111-111111111111|Imported Discord|"
+            "discord|healthy|fernet$fixture-ciphertext",
+            "notification destination reconciliation",
+        )
         for path, before in source_hashes.items():
             assert_equal(sha256(path), before, f"source unchanged {path.name}")
 
@@ -743,7 +796,8 @@ def main() -> int:
             "read-only sources, interrupted resume, repeated idempotency, "
             "duplicate conflicts, exact finance, artifacts, durable scanner "
             "state, tenant analysis subscriptions, immutable "
-            "recommendations, and fail-closed live controls."
+            "recommendations, encrypted notification destinations, and "
+            "fail-closed live controls."
         )
         return 0
     except (OSError, VerificationError) as error:
