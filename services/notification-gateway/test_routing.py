@@ -10,6 +10,7 @@ from alembic.config import Config
 from credential_store import generate_test_key
 from fastapi.testclient import TestClient
 from main import app
+from sqlalchemy import event
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 
@@ -17,6 +18,13 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 def routing_client(tmp_path: Path, monkeypatch):
     database_url = f"sqlite+aiosqlite:///{tmp_path / 'notifications.db'}"
     engine = create_async_engine(database_url)
+    event.listen(
+        engine.sync_engine,
+        "connect",
+        lambda connection, _record: connection.execute(
+            "PRAGMA foreign_keys=ON"
+        ),
+    )
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
     monkeypatch.setattr(
         destinations.settings,
@@ -253,6 +261,21 @@ def test_unmatched_defaults_disabled_destinations_and_explanations(
     ).json()
     assert preview["outcome"] == "drop"
     assert "disabled or unavailable" in preview["reason"]
+    deleted = client.delete(f"/api/notify/destinations/{default_id}")
+    assert deleted.status_code == 204
+    configuration = client.get("/api/notify/routes")
+    assert configuration.status_code == 200
+    assert (
+        configuration.json()["policy"]["unmatched_behavior"]
+        == "default_destinations"
+    )
+    assert configuration.json()["policy"]["default_destination_ids"] == []
+    after_delete = client.post(
+        "/api/notify/routes/preview",
+        json={"event_type": "analysis.signal.v1"},
+    )
+    assert after_delete.status_code == 200
+    assert after_delete.json()["outcome"] == "drop"
 
 
 def test_routing_validation_conflicts_and_tenant_boundary(routing_client):

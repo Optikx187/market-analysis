@@ -106,9 +106,17 @@ class RoutingPolicyUpdate(BaseModel):
         return self
 
 
-class RoutingPolicyResponse(RoutingPolicyUpdate):
+class RoutingPolicyResponse(BaseModel):
     tenant_id: uuid.UUID
     user_key: str
+    unmatched_behavior: Literal["drop", "default_destinations"]
+    default_destination_ids: list[uuid.UUID]
+    timezone: str
+    quiet_hours_start: str | None
+    quiet_hours_end: str | None
+    critical_bypass_quiet_hours: bool
+    cooldown_seconds: int
+    deduplication_window_seconds: int
     created_at: datetime | None
     updated_at: datetime | None
 
