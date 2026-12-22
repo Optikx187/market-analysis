@@ -1238,13 +1238,15 @@ function Restore-App([string[]]$Arguments) {
         Fail "Backup is missing manifest.json. Use --allow-legacy only for a trusted older backup."
     }
     $restoreSpecs = [Collections.Generic.List[hashtable]]::new()
+    $initializeNotifications = $false
     foreach ($spec in $VolumeSpecs) {
         if (-not (Test-Path (Join-Path $backupDir $spec.File) -PathType Leaf)) {
             if (
                 $spec.File -eq "notification-gateway-db.tgz" -and
                 ($verifiedManifest -or $allowLegacy)
             ) {
-                Write-Output "Warning: backup predates notification destinations; preserving the current notification volume."
+                Write-Output "Warning: backup predates notification destinations; preserving and initializing the notification volume."
+                $initializeNotifications = $true
                 continue
             }
             Fail "Backup is incomplete: missing $($spec.File)."
@@ -1293,6 +1295,11 @@ function Restore-App([string[]]$Arguments) {
         }
         for ($index = 0; $index -lt $liveVolumes.Count; $index++) {
             Copy-Volume -Source $stageVolumes[$index] -Destination $liveVolumes[$index]
+        }
+        if ($initializeNotifications) {
+            Invoke-MigrationCommand `
+                -Service "notification-gateway" `
+                -Arguments @("upgrade", "head")
         }
         $restoreSucceeded = $true
     }

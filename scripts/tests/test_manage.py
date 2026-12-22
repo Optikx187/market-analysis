@@ -316,6 +316,11 @@ class ManageCommandTest(unittest.TestCase):
         )
         self.assertEqual(allowed.returncode, 0, allowed.stderr)
         self.assertIn("legacy backup", allowed.stdout)
+        self.assertIn(
+            "compose run --rm --no-deps notification-gateway "
+            "alembic upgrade head",
+            self.log_file.read_text(),
+        )
 
     def test_isolated_restore_rejects_active_project_name(self) -> None:
         shutil.copy2(self.temp_dir / ".env.example", self.temp_dir / ".env")

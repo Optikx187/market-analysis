@@ -1091,13 +1091,15 @@ restore_command() {
     fail "Backup is missing manifest.json. Use --allow-legacy only for a trusted older backup."
   fi
   local spec filename
+  local initialize_notifications=0
   local -a restore_specs=()
   for spec in "${VOLUME_SPECS[@]}"; do
     filename="${spec##*:}"
     if [[ ! -f "$backup_dir/$filename" ]]; then
       if [[ "$filename" == "notification-gateway-db.tgz" ]] \
         && [[ "$verified_manifest" -eq 1 || "$allow_legacy" -eq 1 ]]; then
-        info "Warning: backup predates notification destinations; preserving the current notification volume."
+        info "Warning: backup predates notification destinations; preserving and initializing the notification volume."
+        initialize_notifications=1
         continue
       fi
       fail "Backup is incomplete: missing $filename."
@@ -1168,6 +1170,9 @@ restore_command() {
   for index in "${!live_volumes[@]}"; do
     copy_volume "${stage_volumes[$index]}" "${live_volumes[$index]}"
   done
+  if [[ "$initialize_notifications" -eq 1 ]]; then
+    migration_command notification-gateway upgrade head
+  fi
 
   trap - ERR
   for volume in "${stage_volumes[@]}" "${rollback_volumes[@]}"; do

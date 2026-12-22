@@ -213,6 +213,11 @@ exit 0
     Assert-True (
         $legacyAllowed.Output.Contains("legacy backup")
     ) "Legacy restore omitted its reconciliation warning."
+    Assert-True (
+        (Get-Content $CommandLog -Raw).Contains(
+            "compose run --rm --no-deps notification-gateway alembic upgrade head"
+        )
+    ) "Legacy restore did not initialize notification storage."
 
     Set-Content -Path $CommandLog -Value "" -Encoding utf8NoBOM
     $migrationBackup = Join-Path $TempRoot "migration-backup"
