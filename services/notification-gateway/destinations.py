@@ -406,10 +406,13 @@ async def update_destination(
     if payload.enabled is not None:
         row.enabled = payload.enabled
     if payload.configuration is not None:
-        configuration = validate_provider_configuration(
-            row.provider,
-            payload.configuration,
-        )
+        try:
+            configuration = validate_provider_configuration(
+                row.provider,
+                payload.configuration,
+            )
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
         row.secret.ciphertext = _cipher().encrypt(configuration)
         row.secret.updated_at = datetime.now(timezone.utc)
         row.masked_configuration = masked_configuration(configuration)

@@ -190,6 +190,28 @@ def test_secret_replacement_resets_health_and_masks_new_value(
     assert replacement not in updated.text
 
 
+def test_invalid_secret_replacement_returns_validation_error(
+    destination_client,
+):
+    client, _session_factory = destination_client
+    created = create_discord(
+        client,
+        name="Invalid rotation",
+        secret="first-private-token",
+    )
+    destination_id = created.json()["id"]
+
+    updated = client.patch(
+        f"/api/notify/destinations/{destination_id}",
+        json={"configuration": {"TELEGRAM_BOT_TOKEN": "wrong-provider"}},
+    )
+
+    assert updated.status_code == 422
+    assert updated.json() == {
+        "detail": "Missing required discord fields: WEBHOOK_URL"
+    }
+
+
 def test_cross_tenant_access_is_denied(destination_client):
     client, _session_factory = destination_client
     created = create_discord(
