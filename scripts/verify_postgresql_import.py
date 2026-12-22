@@ -615,9 +615,10 @@ def main() -> int:
                 "interval_minutes || '|' || market_hours_only, "
                 "',' ORDER BY tenant_id) FROM research.scanner_configs",
             ),
+            "00000000-0000-7000-8000-000000000001|true|15|true,"
             "11111111-1111-4111-8111-111111111111|true|30|true,"
             "22222222-2222-4222-8222-222222222222|false|60|false",
-            "multi-tenant scanner configuration reconciliation",
+            "legacy and multi-tenant scanner configuration reconciliation",
         )
         assert_equal(
             psql(

@@ -175,6 +175,20 @@ def seed_research(root: Path) -> None:
         connection,
         "scanner_configs",
         {
+            "tenant_id": "legacy",
+            "user_key": "1",
+            "scanner_key": "market-opportunity-scan",
+            "enabled": 1,
+            "interval_minutes": 15,
+            "market_hours_only": 1,
+            "next_run_at": "2026-01-04T14:15:00+00:00",
+            "updated_at": "2026-01-04T14:00:00+00:00",
+        },
+    )
+    insert(
+        connection,
+        "scanner_configs",
+        {
             "tenant_id": OWNER_ORGANIZATION_ID,
             "user_key": "1",
             "scanner_key": "market-opportunity-scan",
