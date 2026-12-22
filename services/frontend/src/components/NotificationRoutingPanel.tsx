@@ -45,6 +45,10 @@ const selectorFields: Array<{
 const csv = (values: string[]) => values.join(", ");
 const parseCsv = (value: string) =>
   Array.from(new Set(value.split(",").map((item) => item.trim()).filter(Boolean)));
+const localDateTimeValue = (instant: Date) =>
+  new Date(
+    instant.getTime() - instant.getTimezoneOffset() * 60_000,
+  ).toISOString().slice(0, 16);
 
 const defaultPolicy = (): NotificationRoutingPolicy => ({
   tenant_id: "",
@@ -90,7 +94,7 @@ export default function NotificationRoutingPanel({
     tags: "",
     strategy: "",
     horizon: "intraday",
-    occurred_at: new Date().toISOString().slice(0, 16),
+    occurred_at: localDateTimeValue(new Date()),
   });
   const [preview, setPreview] = useState<NotificationRoutingPreview | null>(null);
 
