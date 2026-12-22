@@ -147,9 +147,14 @@ def _import_table(
     table_report.source_rows = len(rows)
     table_report.source_checksum = checksum(rows)
     normalized: list[dict[str, object]] = []
+    target_keys: set[tuple[object, ...]] = set()
     for row in rows:
         try:
             item = transform(row)
+            target_key = tuple(item[column] for column in conflict_columns)
+            if target_key in target_keys:
+                raise ValueError("source rows map to the same target row")
+            target_keys.add(target_key)
             normalized.append(item)
             if target.mode == "apply":
                 inserted = _insert(

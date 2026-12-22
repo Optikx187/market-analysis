@@ -17,6 +17,7 @@ FIXTURE_SCRIPT = (
     ROOT / "tools" / "postgresql-import" / "tests" / "create_fixture.py"
 )
 POSTGRES_IMAGE = os.getenv("POSTGRES_IMPORT_IMAGE", "postgres:16-alpine")
+OWNER_ORGANIZATION_ID = "11111111-1111-4111-8111-111111111111"
 
 
 class VerificationError(RuntimeError):
@@ -468,6 +469,42 @@ def main() -> int:
         )
         assert_equal(dry_run["reconciled"], True, "clean dry run")
         assert_equal(dry_run["source_unchanged"], True, "dry-run source hash")
+
+        run(
+            [
+                "docker",
+                "exec",
+                postgres,
+                "createdb",
+                "-U",
+                "postgres",
+                "collision_test",
+            ]
+        )
+        migrate_target("collision_test", network, images)
+        collision = runner(
+            image=images["runner"],
+            network=network,
+            fixture=workspace,
+            database="collision_test",
+            extra_arguments=[
+                "--dry-run",
+                "--tenant-id",
+                OWNER_ORGANIZATION_ID,
+                "--accept-deferred",
+                "market.price_alerts",
+            ],
+            expected_exit=1,
+        )
+        assert_equal(collision["blocked"], True, "scanner collision blocked")
+        if not any(
+            "research.scanner_configs" in error
+            and "source rows map to the same target row" in error
+            for error in collision["errors"]
+        ):
+            raise VerificationError(
+                "Dry run omitted the remapped scanner collision"
+            )
 
         interrupted = runner(
             image=images["runner"],
