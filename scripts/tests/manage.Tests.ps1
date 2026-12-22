@@ -51,7 +51,18 @@ fi
 if [ "$1" = "compose" ] && [ "$2" = "ps" ] && [ "$3" = "-aq" ]; then
   printf '%s-container\n' "$4"
 fi
+if [ "$1" = "compose" ] && [ "$2" = "run" ] && [ "$3" = "-d" ]; then
+  printf 'transient-volume-container\n'
+fi
 if [ "$1" = "inspect" ]; then
+  if [ "${MOCK_MISSING_NOTIFICATION_MOUNT:-0}" = "1" ] &&
+     [ "$2" = "notification-gateway-container" ]; then
+    exit 0
+  fi
+  if [ "$2" = "transient-volume-container" ]; then
+    printf 'notification-gateway-volume\n'
+    exit 0
+  fi
   printf '%s\n' "${2%-container}-volume"
 fi
 if [ "$1" = "run" ] && [ "${MOCK_ARCHIVE_FAIL:-0}" = "1" ] &&
@@ -152,6 +163,22 @@ exit 0
     Assert-True (
         $backup.Output.Contains("Encryption keys are not included")
     ) "Backup omitted the encryption-key recovery warning."
+
+    Set-Content -Path $CommandLog -Value "" -Encoding utf8NoBOM
+    $env:MOCK_MISSING_NOTIFICATION_MOUNT = "1"
+    $staleContainerBackup = Invoke-Manage @(
+        "backup", (Join-Path $TempRoot "stale-container-backup")
+    )
+    Remove-Item Env:MOCK_MISSING_NOTIFICATION_MOUNT
+    Assert-True (
+        $staleContainerBackup.ExitCode -eq 0
+    ) "Backup failed for a newly configured volume."
+    $commandLogContents = Get-Content $CommandLog -Raw
+    Assert-True (
+        $commandLogContents.Contains(
+            "compose run -d --no-deps --entrypoint sleep notification-gateway 300"
+        )
+    ) "Backup did not resolve the new volume from current Compose config."
 
     Set-Content -Path $CommandLog -Value "" -Encoding utf8NoBOM
     $env:MOCK_ARCHIVE_FAIL = "1"

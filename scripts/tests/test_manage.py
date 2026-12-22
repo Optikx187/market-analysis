@@ -43,7 +43,18 @@ fi
 if [ "$1" = "compose" ] && [ "$2" = "ps" ] && [ "$3" = "-aq" ]; then
   printf '%s-container\\n' "$4"
 fi
+if [ "$1" = "compose" ] && [ "$2" = "run" ] && [ "$3" = "-d" ]; then
+  printf 'transient-volume-container\\n'
+fi
 if [ "$1" = "inspect" ]; then
+  if [ "${MOCK_MISSING_NOTIFICATION_MOUNT:-0}" = "1" ] &&
+     [ "$2" = "notification-gateway-container" ]; then
+    exit 0
+  fi
+  if [ "$2" = "transient-volume-container" ]; then
+    printf 'notification-gateway-volume\\n'
+    exit 0
+  fi
   printf '%s\\n' "${2%-container}-volume"
 fi
 if [ "$1" = "run" ] && [ "${MOCK_ARCHIVE_FAIL:-0}" = "1" ] &&
@@ -267,6 +278,30 @@ class ManageCommandTest(unittest.TestCase):
             0o600,
         )
         self.assertIn("Encryption keys are not included", result.stdout)
+
+    def test_backup_resolves_volume_missing_from_existing_container(
+        self,
+    ) -> None:
+        shutil.copy2(self.temp_dir / ".env.example", self.temp_dir / ".env")
+        backup_dir = self.temp_dir / "backup"
+
+        result = self.run_manage(
+            "backup",
+            str(backup_dir),
+            extra_env={"MOCK_MISSING_NOTIFICATION_MOUNT": "1"},
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        log = self.log_file.read_text()
+        self.assertIn(
+            "compose run -d --no-deps --entrypoint sleep "
+            "notification-gateway 300",
+            log,
+        )
+        self.assertIn(
+            "volume notification-gateway-volume:/source:ro",
+            log,
+        )
 
     def test_isolated_restore_uses_separate_compose_project(self) -> None:
         shutil.copy2(self.temp_dir / ".env.example", self.temp_dir / ".env")
