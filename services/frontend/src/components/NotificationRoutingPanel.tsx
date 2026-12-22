@@ -113,6 +113,25 @@ export default function NotificationRoutingPanel({
 
   useEffect(() => {
     void load();
+    const refreshDestinations = () => {
+      void fetchNotificationDestinations()
+        .then(setDestinations)
+        .catch((error) => setMessage({
+          type: "error",
+          text: apiErrorMessage(
+            error,
+            "Unable to refresh notification destinations.",
+          ),
+        }));
+    };
+    window.addEventListener(
+      "notification-destinations-changed",
+      refreshDestinations,
+    );
+    return () => window.removeEventListener(
+      "notification-destinations-changed",
+      refreshDestinations,
+    );
   }, []);
 
   const toggleDestination = (
