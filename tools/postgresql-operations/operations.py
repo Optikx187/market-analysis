@@ -182,6 +182,17 @@ def verify(args: argparse.Namespace) -> None:
 def restore_drill(args: argparse.Namespace) -> None:
     directory = Path(args.directory)
     manifest = verify_manifest(directory)
+    expected_revisions = manifest.get("revisions")
+    if not isinstance(expected_revisions, dict) or not expected_revisions:
+        raise ValueError(
+            "PostgreSQL backup manifest has no migration revisions"
+        )
+    unsupported = set(expected_revisions) - set(EXPECTED_REVISIONS)
+    if unsupported:
+        raise ValueError(
+            "PostgreSQL backup manifest has unsupported migration tables: "
+            + ", ".join(sorted(unsupported))
+        )
     name = f"restore_drill_{uuid.uuid4().hex[:12]}"
     dump = directory / str(manifest["dump_file"])
     try:
@@ -205,10 +216,10 @@ def restore_drill(args: argparse.Namespace) -> None:
                         sql.Identifier(table)
                     )
                 ).fetchone()["version_num"]
-                for table in EXPECTED_REVISIONS
+                for table in expected_revisions
             }
             counts = table_counts(conn)
-        if revisions != manifest["revisions"] or counts != manifest["table_counts"]:
+        if revisions != expected_revisions or counts != manifest["table_counts"]:
             raise RuntimeError("Isolated restore reconciliation failed")
         print(
             json.dumps(
