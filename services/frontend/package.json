@@ -27,7 +27,7 @@
     "@vitejs/plugin-react": "^6.0.1",
     "tailwindcss": "^4.3.0",
     "typescript": "~6.0.2",
-    "vite": "^8.3.7"
+    "vite": "8.3.7"
   },
   "overrides": {
     "follow-redirects": "^1.16.2"
