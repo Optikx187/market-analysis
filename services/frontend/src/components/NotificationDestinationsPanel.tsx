@@ -135,6 +135,7 @@ export default function NotificationDestinationsPanel({
       });
       resetForm();
       await load();
+      window.dispatchEvent(new Event("notification-destinations-changed"));
       setMessage({
         type: "success",
         text: "Destination saved. Its secret values will not be shown again.",
@@ -159,6 +160,7 @@ export default function NotificationDestinationsPanel({
     try {
       await action();
       await load();
+      window.dispatchEvent(new Event("notification-destinations-changed"));
       setMessage({ type: "success", text: success });
     } catch (error) {
       setMessage({

@@ -765,6 +765,30 @@ def main() -> int:
             "discord|healthy|fernet$fixture-ciphertext",
             "notification destination reconciliation",
         )
+        assert_equal(
+            psql(
+                postgres,
+                "import_test",
+                "SELECT policy.tenant_id::text || '|' || "
+                "policy.unmatched_behavior || '|' || policy.timezone || '|' || "
+                "rule.name || '|' || rule.priority::text || '|' || "
+                "(rule.conditions #>> '{event_types,0}') || '|' || "
+                "destination.name "
+                "FROM notifications.routing_policies AS policy "
+                "JOIN notifications.routing_rules AS rule "
+                "ON rule.tenant_id = policy.tenant_id "
+                "JOIN notifications.routing_rule_destinations AS route "
+                "ON route.rule_id = rule.id "
+                "AND route.tenant_id = rule.tenant_id "
+                "JOIN notifications.destinations AS destination "
+                "ON destination.id = route.destination_id "
+                "AND destination.tenant_id = route.tenant_id",
+            ),
+            "11111111-1111-4111-8111-111111111111|default_destinations|"
+            "America/New_York|Imported recommendations|10|"
+            "analysis.recommendation.v1|Imported Discord",
+            "notification routing reconciliation",
+        )
         for path, before in source_hashes.items():
             assert_equal(sha256(path), before, f"source unchanged {path.name}")
 
@@ -841,7 +865,8 @@ def main() -> int:
             "read-only sources, interrupted resume, repeated idempotency, "
             "duplicate conflicts, exact finance, artifacts, durable scanner "
             "state, tenant analysis subscriptions, immutable "
-            "recommendations, encrypted notification destinations, and "
+            "recommendations, encrypted notification destinations, routing "
+            "policies, and "
             "fail-closed live controls."
         )
         return 0

@@ -13,6 +13,7 @@ COPY services/notification-gateway/credential_store.py .
 COPY services/notification-gateway/database.py .
 COPY services/notification-gateway/destination_adapters.py .
 COPY services/notification-gateway/destinations.py .
+COPY services/notification-gateway/routing.py .
 COPY services/notification-gateway/models.py .
 COPY services/notification-gateway/migration_state.py .
 COPY services/notification-gateway/event_contracts.py .

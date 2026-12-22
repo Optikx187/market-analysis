@@ -12,6 +12,7 @@ OWNER_ORGANIZATION_ID = "11111111-1111-4111-8111-111111111111"
 SECOND_ORGANIZATION_ID = "22222222-2222-4222-8222-222222222222"
 DESTINATION_ID = "33333333-3333-4333-8333-333333333333"
 DESTINATION_SECRET_ID = "44444444-4444-4444-8444-444444444444"
+ROUTING_RULE_ID = "55555555-5555-4555-8555-555555555555"
 
 
 def insert(
@@ -944,6 +945,67 @@ def seed_notifications(root: Path) -> None:
             "ciphertext": "fernet$fixture-ciphertext",
             "created_at": "2026-01-05T11:00:00+00:00",
             "updated_at": "2026-01-05T11:00:00+00:00",
+        },
+    )
+    insert(
+        connection,
+        "routing_policies",
+        {
+            "tenant_id": OWNER_ORGANIZATION_ID,
+            "user_key": "alice",
+            "unmatched_behavior": "default_destinations",
+            "timezone": "America/New_York",
+            "quiet_hours_start": "22:00",
+            "quiet_hours_end": "07:00",
+            "critical_bypass_quiet_hours": 1,
+            "cooldown_seconds": 60,
+            "deduplication_window_seconds": 300,
+            "created_at": "2026-01-05T11:00:00+00:00",
+            "updated_at": "2026-01-05T12:00:00+00:00",
+        },
+    )
+    insert(
+        connection,
+        "routing_rules",
+        {
+            "id": ROUTING_RULE_ID,
+            "tenant_id": OWNER_ORGANIZATION_ID,
+            "user_key": "alice",
+            "name": "Imported recommendations",
+            "priority": 10,
+            "enabled": 1,
+            "conditions": json.dumps(
+                {
+                    "event_types": ["analysis.recommendation.v1"],
+                    "analysis_modules": ["current-signal-analysis"],
+                    "severities": [],
+                    "tickers": [],
+                    "tags": [],
+                    "strategies": [],
+                    "horizons": ["intraday"],
+                }
+            ),
+            "cooldown_seconds": 30,
+            "deduplication_window_seconds": None,
+            "created_at": "2026-01-05T11:00:00+00:00",
+            "updated_at": "2026-01-05T12:00:00+00:00",
+        },
+    )
+    insert(
+        connection,
+        "routing_rule_destinations",
+        {
+            "rule_id": ROUTING_RULE_ID,
+            "destination_id": DESTINATION_ID,
+            "tenant_id": OWNER_ORGANIZATION_ID,
+        },
+    )
+    insert(
+        connection,
+        "routing_default_destinations",
+        {
+            "tenant_id": OWNER_ORGANIZATION_ID,
+            "destination_id": DESTINATION_ID,
         },
     )
     connection.commit()

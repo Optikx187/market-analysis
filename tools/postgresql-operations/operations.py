@@ -18,7 +18,7 @@ EXPECTED_REVISIONS = {
     "alembic_version": "0005_data",
     "alembic_version_research": "0007_research",
     "alembic_version_portfolio": "0003_portfolio",
-    "alembic_version_notifications": "0001_notifications",
+    "alembic_version_notifications": "0002_notification_routing",
 }
 PRESERVED_EVIDENCE = (
     "research.analysis_subscription_jobs",
