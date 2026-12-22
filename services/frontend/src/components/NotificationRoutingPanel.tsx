@@ -15,14 +15,17 @@ import {
   type NotificationRoutingRule,
 } from "@/lib/api";
 
-const emptyConditions = (): NotificationRoutingConditions => ({
-  event_types: [],
-  analysis_modules: [],
-  severities: [],
-  tickers: [],
-  tags: [],
-  strategies: [],
-  horizons: [],
+const emptyConditionInputs = (): Record<
+  keyof NotificationRoutingConditions,
+  string
+> => ({
+  event_types: "",
+  analysis_modules: "",
+  severities: "",
+  tickers: "",
+  tags: "",
+  strategies: "",
+  horizons: "",
 });
 
 const selectorFields: Array<{
@@ -75,7 +78,7 @@ export default function NotificationRoutingPanel({
   const [ruleName, setRuleName] = useState("");
   const [editingRuleId, setEditingRuleId] = useState<string | null>(null);
   const [priority, setPriority] = useState("10");
-  const [conditions, setConditions] = useState<NotificationRoutingConditions>(emptyConditions);
+  const [conditionInputs, setConditionInputs] = useState(emptyConditionInputs);
   const [ruleDestinationIds, setRuleDestinationIds] = useState<string[]>([]);
   const [ruleCooldown, setRuleCooldown] = useState("");
   const [ruleDeduplication, setRuleDeduplication] = useState("");
@@ -150,7 +153,7 @@ export default function NotificationRoutingPanel({
     setRuleName("");
     setEditingRuleId(null);
     setPriority("10");
-    setConditions(emptyConditions());
+    setConditionInputs(emptyConditionInputs());
     setRuleDestinationIds([]);
     setRuleCooldown("");
     setRuleDeduplication("");
@@ -189,7 +192,12 @@ export default function NotificationRoutingPanel({
       const input = {
         name: ruleName,
         priority: Number(priority),
-        conditions,
+        conditions: Object.fromEntries(
+          selectorFields.map((field) => [
+            field.key,
+            parseCsv(conditionInputs[field.key]),
+          ]),
+        ) as unknown as NotificationRoutingConditions,
         destination_ids: ruleDestinationIds,
         cooldown_seconds: ruleCooldown === "" ? null : Number(ruleCooldown),
         deduplication_window_seconds:
@@ -244,7 +252,14 @@ export default function NotificationRoutingPanel({
     setEditingRuleId(rule.id);
     setRuleName(rule.name);
     setPriority(String(rule.priority));
-    setConditions(rule.conditions);
+    setConditionInputs(
+      Object.fromEntries(
+        selectorFields.map((field) => [
+          field.key,
+          csv(rule.conditions[field.key]),
+        ]),
+      ) as Record<keyof NotificationRoutingConditions, string>,
+    );
     setRuleDestinationIds(rule.destination_ids);
     setRuleCooldown(
       rule.cooldown_seconds === null ? "" : String(rule.cooldown_seconds),
@@ -447,12 +462,12 @@ export default function NotificationRoutingPanel({
                     {field.label}
                     <input
                       className="mt-1 w-full rounded border bg-[var(--input)] px-2 py-1.5"
-                      onChange={(event) => setConditions({
-                        ...conditions,
-                        [field.key]: parseCsv(event.target.value),
+                      onChange={(event) => setConditionInputs({
+                        ...conditionInputs,
+                        [field.key]: event.target.value,
                       })}
                       placeholder={field.placeholder}
-                      value={csv(conditions[field.key])}
+                      value={conditionInputs[field.key]}
                     />
                   </label>
                 ))}
