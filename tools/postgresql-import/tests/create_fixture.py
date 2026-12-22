@@ -10,6 +10,8 @@ from pathlib import Path
 TENANT_ID = "00000000-0000-7000-8000-000000000001"
 OWNER_ORGANIZATION_ID = "11111111-1111-4111-8111-111111111111"
 SECOND_ORGANIZATION_ID = "22222222-2222-4222-8222-222222222222"
+DESTINATION_ID = "33333333-3333-4333-8333-333333333333"
+DESTINATION_SECRET_ID = "44444444-4444-4444-8444-444444444444"
 
 
 def insert(
@@ -173,7 +175,21 @@ def seed_research(root: Path) -> None:
         connection,
         "scanner_configs",
         {
-            "tenant_id": TENANT_ID,
+            "tenant_id": "legacy",
+            "user_key": "1",
+            "scanner_key": "market-opportunity-scan",
+            "enabled": 1,
+            "interval_minutes": 15,
+            "market_hours_only": 1,
+            "next_run_at": "2026-01-04T14:15:00+00:00",
+            "updated_at": "2026-01-04T14:00:00+00:00",
+        },
+    )
+    insert(
+        connection,
+        "scanner_configs",
+        {
+            "tenant_id": OWNER_ORGANIZATION_ID,
             "user_key": "1",
             "scanner_key": "market-opportunity-scan",
             "enabled": 1,
@@ -185,10 +201,24 @@ def seed_research(root: Path) -> None:
     )
     insert(
         connection,
+        "scanner_configs",
+        {
+            "tenant_id": SECOND_ORGANIZATION_ID,
+            "user_key": "1",
+            "scanner_key": "market-opportunity-scan",
+            "enabled": 0,
+            "interval_minutes": 60,
+            "market_hours_only": 0,
+            "next_run_at": "2026-01-04T15:30:00+00:00",
+            "updated_at": "2026-01-04T15:00:00+00:00",
+        },
+    )
+    insert(
+        connection,
         "scanner_runs",
         {
             "run_id": scanner_run_id,
-            "tenant_id": TENANT_ID,
+            "tenant_id": OWNER_ORGANIZATION_ID,
             "user_key": "1",
             "scanner_key": "market-opportunity-scan",
             "idempotency_key": "scheduled:fixture",
@@ -221,7 +251,7 @@ def seed_research(root: Path) -> None:
         connection,
         "scanner_opportunity_actions",
         {
-            "tenant_id": TENANT_ID,
+            "tenant_id": OWNER_ORGANIZATION_ID,
             "user_key": "1",
             "opportunity_id": "AAPL:BUY",
             "action": "approve",
@@ -238,7 +268,7 @@ def seed_research(root: Path) -> None:
         connection,
         "scanner_notification_receipts",
         {
-            "tenant_id": TENANT_ID,
+            "tenant_id": OWNER_ORGANIZATION_ID,
             "user_key": "1",
             "idempotency_key": "signal:AAPL:BUY:fixture",
             "run_id": scanner_run_id,
@@ -876,6 +906,50 @@ def seed_portfolio(root: Path) -> None:
     connection.close()
 
 
+def seed_notifications(root: Path) -> None:
+    connection = sqlite3.connect(
+        root / "notifications" / "notification_gateway.db"
+    )
+    insert(
+        connection,
+        "destinations",
+        {
+            "id": DESTINATION_ID,
+            "tenant_id": OWNER_ORGANIZATION_ID,
+            "user_key": "alice",
+            "name": "Imported Discord",
+            "provider": "discord",
+            "enabled": 1,
+            "secret_reference": DESTINATION_SECRET_ID,
+            "masked_configuration": json.dumps(
+                {"WEBHOOK_URL": "https://discord.invalid/***"}
+            ),
+            "health_status": "healthy",
+            "provider_metadata": json.dumps(
+                {"adapter": "deterministic-fake"}
+            ),
+            "last_verified_at": "2026-01-05T12:00:00+00:00",
+            "last_error_code": None,
+            "created_at": "2026-01-05T11:00:00+00:00",
+            "updated_at": "2026-01-05T12:00:00+00:00",
+        },
+    )
+    insert(
+        connection,
+        "destination_secret_bindings",
+        {
+            "id": DESTINATION_SECRET_ID,
+            "tenant_id": OWNER_ORGANIZATION_ID,
+            "destination_id": DESTINATION_ID,
+            "ciphertext": "fernet$fixture-ciphertext",
+            "created_at": "2026-01-05T11:00:00+00:00",
+            "updated_at": "2026-01-05T11:00:00+00:00",
+        },
+    )
+    connection.commit()
+    connection.close()
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--root", required=True)
@@ -884,9 +958,11 @@ def main() -> None:
     (root / "market").mkdir(parents=True, exist_ok=True)
     (root / "research" / "artifacts").mkdir(parents=True, exist_ok=True)
     (root / "portfolio").mkdir(parents=True, exist_ok=True)
+    (root / "notifications").mkdir(parents=True, exist_ok=True)
     seed_market(root)
     seed_research(root)
     seed_portfolio(root)
+    seed_notifications(root)
 
 
 if __name__ == "__main__":

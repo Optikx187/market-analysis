@@ -19,6 +19,8 @@ from importer.portfolio import remap_user_key
 from importer.report import ImportReport
 from importer.target import Target
 
+LEGACY_TENANT_ID = "00000000-0000-7000-8000-000000000001"
+
 
 def _json_object(value: object, label: str) -> dict[str, object]:
     try:
@@ -50,6 +52,16 @@ def _user(
 
 def _uuid(value: object) -> str:
     return str(uuid.UUID(str(value)))
+
+
+def _tenant(target: Target, row: dict[str, object]) -> str:
+    try:
+        tenant_id = _uuid(row.get("tenant_id"))
+    except (TypeError, ValueError, AttributeError):
+        return target.tenant_id
+    if tenant_id == LEGACY_TENANT_ID:
+        return target.tenant_id
+    return tenant_id
 
 
 def _insert(
@@ -135,9 +147,14 @@ def _import_table(
     table_report.source_rows = len(rows)
     table_report.source_checksum = checksum(rows)
     normalized: list[dict[str, object]] = []
+    target_keys: set[tuple[object, ...]] = set()
     for row in rows:
         try:
             item = transform(row)
+            target_key = tuple(item[column] for column in conflict_columns)
+            if target_key in target_keys:
+                raise ValueError("source rows map to the same target row")
+            target_keys.add(target_key)
             normalized.append(item)
             if target.mode == "apply":
                 inserted = _insert(
@@ -208,7 +225,7 @@ def import_scanner_state(
             "next_run_at",
         ),
         transform=lambda row: {
-            "tenant_id": target.tenant_id,
+            "tenant_id": _tenant(target, row),
             "user_key": _user(target, row, user_map),
             "scanner_key": str(row["scanner_key"]),
             "enabled": bool(row["enabled"]),
@@ -221,6 +238,7 @@ def import_scanner_state(
 
     def run(row: dict[str, object]) -> dict[str, object]:
         run_id = _uuid(row["run_id"])
+        tenant_id = _tenant(target, row)
         user_key = _user(target, row, user_map)
         target.mapping(
             source_store="research",
@@ -254,12 +272,12 @@ def import_scanner_state(
                         "scanner result tenant is not a valid UUID"
                     ) from error
             result["_audience"] = {
-                "tenant_id": target.tenant_id,
+                "tenant_id": tenant_id,
                 "user_key": user_key,
             }
         return {
             "run_id": run_id,
-            "tenant_id": target.tenant_id,
+            "tenant_id": tenant_id,
             "user_key": user_key,
             "scanner_key": str(row["scanner_key"]),
             "idempotency_key": str(row["idempotency_key"]),
@@ -304,7 +322,7 @@ def import_scanner_state(
         conflict_columns=("tenant_id", "user_key", "opportunity_id"),
         compare_columns=("action", "state_json"),
         transform=lambda row: {
-            "tenant_id": target.tenant_id,
+            "tenant_id": _tenant(target, row),
             "user_key": _user(target, row, user_map),
             "opportunity_id": str(row["opportunity_id"]),
             "action": str(row["action"]),
@@ -320,7 +338,7 @@ def import_scanner_state(
         conflict_columns=("tenant_id", "user_key", "idempotency_key"),
         compare_columns=("run_id", "opportunity_id", "status"),
         transform=lambda row: {
-            "tenant_id": target.tenant_id,
+            "tenant_id": _tenant(target, row),
             "user_key": _user(target, row, user_map),
             "idempotency_key": str(row["idempotency_key"]),
             "run_id": _uuid(row["run_id"]),

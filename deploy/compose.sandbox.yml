@@ -46,13 +46,17 @@ services:
   notification-gateway:
     environment:
       DEPLOYMENT_PROFILE: sandbox
+      AUTH_ENABLED: ${SANDBOX_AUTH_ENABLED:-true}
       NOTIFICATION_MODE: fake
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://sandbox.market.test}
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://sandbox.market.test}
       TELEGRAM_API_BASE_URL: https://telegram.invalid
       TWILIO_API_BASE_URL: https://twilio.invalid
+    volumes:
+      - sandbox-notification-gateway-db:/app/data
 
 volumes:
   sandbox-data-ingestion-db:
   sandbox-quant-engine-db:
   sandbox-portfolio-db:
+  sandbox-notification-gateway-db:

@@ -479,8 +479,13 @@ function App() {
             {tab === "chart" && <HistoricalChart ticker={selectedChartTicker} />}
             {tab === "settings" && (
               <SettingsPanel
+                key={activeOrganizationId}
                 focus={focus ?? undefined}
                 onOrganizationsChanged={refreshOrganizations}
+                canManageNotifications={
+                  activeOrganization?.permissions.includes("notifications.write")
+                  ?? false
+                }
               />
             )}
             {tab === "help" && <HelpPanel />}

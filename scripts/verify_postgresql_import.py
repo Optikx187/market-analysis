@@ -17,6 +17,7 @@ FIXTURE_SCRIPT = (
     ROOT / "tools" / "postgresql-import" / "tests" / "create_fixture.py"
 )
 POSTGRES_IMAGE = os.getenv("POSTGRES_IMPORT_IMAGE", "postgres:16-alpine")
+OWNER_ORGANIZATION_ID = "11111111-1111-4111-8111-111111111111"
 
 
 class VerificationError(RuntimeError):
@@ -128,6 +129,15 @@ def migrate_target(
             "CREDENTIAL_ENCRYPTION_KEYS": "fixture-only",
         },
     )
+    docker_migration(
+        images["notifications"],
+        network,
+        {
+            "NOTIFICATION_DATABASE_URL": async_url,
+            "NOTIFICATION_STORAGE_BACKEND": "postgresql",
+            "CREDENTIAL_ENCRYPTION_KEYS": "fixture-only",
+        },
+    )
 
 
 def migrate_sqlite(
@@ -160,6 +170,17 @@ def migrate_sqlite(
             {
                 "DATABASE_URL": "sqlite+aiosqlite:////fixture/portfolio.db",
                 "PORTFOLIO_STORAGE_BACKEND": "sqlite-transition",
+                "CREDENTIAL_ENCRYPTION_KEYS": "fixture-only",
+            },
+        ),
+        (
+            images["notifications"],
+            fixture / "notifications",
+            {
+                "NOTIFICATION_DATABASE_URL": (
+                    "sqlite+aiosqlite:////fixture/notification_gateway.db"
+                ),
+                "NOTIFICATION_STORAGE_BACKEND": "sqlite-transition",
                 "CREDENTIAL_ENCRYPTION_KEYS": "fixture-only",
             },
         ),
@@ -205,6 +226,8 @@ def runner(
         "--volume",
         f"{fixture / 'portfolio'}:/sources/portfolio:ro",
         "--volume",
+        f"{fixture / 'notifications'}:/sources/notifications:ro",
+        "--volume",
         f"{fixture / 'target-artifacts'}:/target/research-artifacts",
         "--volume",
         f"{fixture / 'backup'}:/backup:ro",
@@ -215,6 +238,8 @@ def runner(
         "/sources/research/backtests.db",
         "--portfolio-sqlite",
         "/sources/portfolio/portfolio.db",
+        "--notification-sqlite",
+        "/sources/notifications/notification_gateway.db",
         "--research-source-root",
         "/sources/research",
         "--research-target-artifact-root",
@@ -272,6 +297,7 @@ def main() -> int:
         "data": f"market-import-data:{suffix}",
         "research": f"market-import-research:{suffix}",
         "portfolio": f"market-import-portfolio:{suffix}",
+        "notifications": f"market-import-notifications:{suffix}",
         "runner": f"market-import-runner:{suffix}",
     }
     started = False
@@ -282,6 +308,7 @@ def main() -> int:
             workspace / "market",
             workspace / "research" / "artifacts",
             workspace / "portfolio",
+            workspace / "notifications",
             workspace / "target-artifacts",
             workspace / "backup",
         ):
@@ -311,6 +338,17 @@ def main() -> int:
                 "-t",
                 images["portfolio"],
                 str(ROOT / "services" / "portfolio-engine"),
+            ]
+        )
+        run(
+            [
+                "docker",
+                "build",
+                "-t",
+                images["notifications"],
+                "--file",
+                str(ROOT / "services" / "notification-gateway" / "Dockerfile"),
+                str(ROOT),
             ]
         )
         run(
@@ -357,15 +395,16 @@ def main() -> int:
             workspace / "market" / "data_ingestion.db",
             workspace / "research" / "backtests.db",
             workspace / "portfolio" / "portfolio.db",
+            workspace / "notifications" / "notification_gateway.db",
         )
         source_hashes = {path: sha256(path) for path in sources}
         (workspace / "backup" / "manifest.json").write_text(
             json.dumps(
                 {
-                    "format_version": 1,
+                    "format_version": 2,
                     "volumes": [
                         {"archive_sha256": character * 64}
-                        for character in ("a", "b", "c")
+                        for character in ("a", "b", "c", "d")
                     ],
                 }
             )
@@ -430,6 +469,42 @@ def main() -> int:
         )
         assert_equal(dry_run["reconciled"], True, "clean dry run")
         assert_equal(dry_run["source_unchanged"], True, "dry-run source hash")
+
+        run(
+            [
+                "docker",
+                "exec",
+                postgres,
+                "createdb",
+                "-U",
+                "postgres",
+                "collision_test",
+            ]
+        )
+        migrate_target("collision_test", network, images)
+        collision = runner(
+            image=images["runner"],
+            network=network,
+            fixture=workspace,
+            database="collision_test",
+            extra_arguments=[
+                "--dry-run",
+                "--tenant-id",
+                OWNER_ORGANIZATION_ID,
+                "--accept-deferred",
+                "market.price_alerts",
+            ],
+            expected_exit=1,
+        )
+        assert_equal(collision["blocked"], True, "scanner collision blocked")
+        if not any(
+            "research.scanner_configs" in error
+            and "source rows map to the same target row" in error
+            for error in collision["errors"]
+        ):
+            raise VerificationError(
+                "Dry run omitted the remapped scanner collision"
+            )
 
         interrupted = runner(
             image=images["runner"],
@@ -572,11 +647,15 @@ def main() -> int:
             psql(
                 postgres,
                 "import_test",
-                "SELECT enabled || '|' || interval_minutes || '|' || "
-                "market_hours_only FROM research.scanner_configs",
+                "SELECT string_agg("
+                "tenant_id::text || '|' || enabled || '|' || "
+                "interval_minutes || '|' || market_hours_only, "
+                "',' ORDER BY tenant_id) FROM research.scanner_configs",
             ),
-            "true|30|true",
-            "scanner configuration reconciliation",
+            "00000000-0000-7000-8000-000000000001|true|15|true,"
+            "11111111-1111-4111-8111-111111111111|true|30|true,"
+            "22222222-2222-4222-8222-222222222222|false|60|false",
+            "legacy and multi-tenant scanner configuration reconciliation",
         )
         assert_equal(
             psql(
@@ -585,32 +664,36 @@ def main() -> int:
                 "SELECT status || '|' || attempt_count || '|' || "
                 "(result_json->>'signals_found') || '|' || "
                 "(r.user_key <> '1') || '|' || "
+                "(r.tenant_id = "
+                "'11111111-1111-4111-8111-111111111111'::uuid) || '|' || "
                 "((result_json #>> '{_audience,user_key}') = "
                 "r.user_key) || '|' || "
                 "((result_json #>> '{_audience,tenant_id}') = "
                 "r.tenant_id::text) "
                 "FROM research.scanner_runs r",
             ),
-            "completed|1|1|true|true|true",
+            "completed|1|1|true|true|true|true",
             "scanner run reconciliation",
         )
         assert_equal(
             psql(
                 postgres,
                 "import_test",
-                "SELECT action || '|' || (state_json->>'user_decision') "
+                "SELECT tenant_id::text || '|' || action || '|' || "
+                "(state_json->>'user_decision') "
                 "FROM research.scanner_opportunity_actions",
             ),
-            "approve|approved",
+            "11111111-1111-4111-8111-111111111111|approve|approved",
             "scanner action reconciliation",
         )
         assert_equal(
             psql(
                 postgres,
                 "import_test",
-                "SELECT status FROM research.scanner_notification_receipts",
+                "SELECT tenant_id::text || '|' || status "
+                "FROM research.scanner_notification_receipts",
             ),
-            "sent",
+            "11111111-1111-4111-8111-111111111111|sent",
             "scanner notification idempotency reconciliation",
         )
         assert_equal(
@@ -666,6 +749,21 @@ def main() -> int:
             "22222222-2222-4222-8222-222222222222|"
             "22222222-2222-4222-8222-222222222222",
             "recommendation audience reconciliation",
+        )
+        assert_equal(
+            psql(
+                postgres,
+                "import_test",
+                "SELECT destination.tenant_id::text || '|' || "
+                "destination.name || '|' || destination.provider || '|' || "
+                "destination.health_status || '|' || secret.ciphertext "
+                "FROM notifications.destinations AS destination "
+                "JOIN notifications.destination_secret_bindings AS secret "
+                "ON secret.destination_id = destination.id",
+            ),
+            "11111111-1111-4111-8111-111111111111|Imported Discord|"
+            "discord|healthy|fernet$fixture-ciphertext",
+            "notification destination reconciliation",
         )
         for path, before in source_hashes.items():
             assert_equal(sha256(path), before, f"source unchanged {path.name}")
@@ -743,7 +841,8 @@ def main() -> int:
             "read-only sources, interrupted resume, repeated idempotency, "
             "duplicate conflicts, exact finance, artifacts, durable scanner "
             "state, tenant analysis subscriptions, immutable "
-            "recommendations, and fail-closed live controls."
+            "recommendations, encrypted notification destinations, and "
+            "fail-closed live controls."
         )
         return 0
     except (OSError, VerificationError) as error:

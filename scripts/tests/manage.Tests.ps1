@@ -51,7 +51,18 @@ fi
 if [ "$1" = "compose" ] && [ "$2" = "ps" ] && [ "$3" = "-aq" ]; then
   printf '%s-container\n' "$4"
 fi
+if [ "$1" = "compose" ] && [ "$2" = "run" ] && [ "$3" = "-d" ]; then
+  printf 'transient-volume-container\n'
+fi
 if [ "$1" = "inspect" ]; then
+  if [ "${MOCK_MISSING_NOTIFICATION_MOUNT:-0}" = "1" ] &&
+     [ "$2" = "notification-gateway-container" ]; then
+    exit 0
+  fi
+  if [ "$2" = "transient-volume-container" ]; then
+    printf 'notification-gateway-volume\n'
+    exit 0
+  fi
   printf '%s\n' "${2%-container}-volume"
 fi
 if [ "$1" = "run" ] && [ "${MOCK_ARCHIVE_FAIL:-0}" = "1" ] &&
@@ -154,6 +165,22 @@ exit 0
     ) "Backup omitted the encryption-key recovery warning."
 
     Set-Content -Path $CommandLog -Value "" -Encoding utf8NoBOM
+    $env:MOCK_MISSING_NOTIFICATION_MOUNT = "1"
+    $staleContainerBackup = Invoke-Manage @(
+        "backup", (Join-Path $TempRoot "stale-container-backup")
+    )
+    Remove-Item Env:MOCK_MISSING_NOTIFICATION_MOUNT
+    Assert-True (
+        $staleContainerBackup.ExitCode -eq 0
+    ) "Backup failed for a newly configured volume."
+    $commandLogContents = Get-Content $CommandLog -Raw
+    Assert-True (
+        $commandLogContents.Contains(
+            "compose run -d --no-deps --entrypoint sleep notification-gateway 300"
+        )
+    ) "Backup did not resolve the new volume from current Compose config."
+
+    Set-Content -Path $CommandLog -Value "" -Encoding utf8NoBOM
     $env:MOCK_ARCHIVE_FAIL = "1"
     $failedBackup = Invoke-Manage @("backup", (Join-Path $TempRoot "failed-backup"))
     Remove-Item Env:MOCK_ARCHIVE_FAIL
@@ -169,6 +196,7 @@ exit 0
         "data-ingestion-db.tgz",
         "quant-engine-db.tgz",
         "portfolio-db.tgz",
+        "notification-gateway-db.tgz",
         "manifest.json"
     )) {
         New-Item -ItemType File -Path (Join-Path $isolatedBackupDir $file) | Out-Null
@@ -212,6 +240,17 @@ exit 0
     Assert-True (
         $legacyAllowed.Output.Contains("legacy backup")
     ) "Legacy restore omitted its reconciliation warning."
+    $commandLogContents = Get-Content $CommandLog -Raw
+    Assert-True (
+        $commandLogContents.Contains(
+            "compose build notification-gateway"
+        )
+    ) "Legacy restore did not build the notification migration image."
+    Assert-True (
+        $commandLogContents.Contains(
+            "compose run --rm --no-deps notification-gateway alembic upgrade head"
+        )
+    ) "Legacy restore did not initialize notification storage."
 
     Set-Content -Path $CommandLog -Value "" -Encoding utf8NoBOM
     $migrationBackup = Join-Path $TempRoot "migration-backup"
@@ -265,6 +304,11 @@ exit 0
     Assert-True (
         $commandLogContents.Contains("--dry-run")
     ) "PostgreSQL import did not default to dry-run mode."
+    Assert-True (
+        $commandLogContents.Contains(
+            "--notification-sqlite /sources/notifications/notifications.db"
+        )
+    ) "PostgreSQL import used the wrong notification database path."
     Assert-True (
         -not $commandLogContents.Contains("--apply")
     ) "PostgreSQL import dry run unexpectedly applied writes."

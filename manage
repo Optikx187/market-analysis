@@ -10,6 +10,7 @@ VOLUME_SPECS=(
   "data-ingestion:/app/data:data-ingestion-db.tgz"
   "quant-engine:/app/data:quant-engine-db.tgz"
   "portfolio-engine:/app/data:portfolio-db.tgz"
+  "notification-gateway:/app/data:notification-gateway-db.tgz"
 )
 
 cd "$ROOT_DIR"
@@ -514,15 +515,24 @@ logs_command() {
 volume_name() {
   local service="$1"
   local target="$2"
-  local container_id
+  local container_id volume transient_id=""
   container_id="$(compose ps -aq "$service" | head -n 1)"
   if [[ -z "$container_id" ]]; then
     compose up --no-start --no-deps "$service" >/dev/null
     container_id="$(compose ps -aq "$service" | head -n 1)"
   fi
   [[ -n "$container_id" ]] || fail "Unable to create or locate the $service container."
-  docker inspect "$container_id" \
-    --format "{{range .Mounts}}{{if eq .Destination \"$target\"}}{{.Name}}{{end}}{{end}}"
+  volume="$(docker inspect "$container_id" \
+    --format "{{range .Mounts}}{{if eq .Destination \"$target\"}}{{.Name}}{{end}}{{end}}")"
+  if [[ -z "$volume" ]]; then
+    transient_id="$(compose run -d --no-deps --entrypoint sleep "$service" 300)"
+    [[ -n "$transient_id" ]] \
+      || fail "Unable to resolve the configured $service data volume."
+    volume="$(docker inspect "$transient_id" \
+      --format "{{range .Mounts}}{{if eq .Destination \"$target\"}}{{.Name}}{{end}}{{end}}")"
+    docker rm -f "$transient_id" >/dev/null
+  fi
+  printf '%s' "$volume"
 }
 
 archive_volume() {
@@ -652,6 +662,7 @@ apply_migrations() {
   migration_command data-ingestion upgrade head
   migration_command quant-engine upgrade head
   migration_command portfolio-engine upgrade head
+  migration_command notification-gateway upgrade head
   if [[ "${#running_services[@]}" -gt 0 ]]; then
     compose up -d
     wait_for_services
@@ -741,7 +752,7 @@ migrate_command() {
   done
   preflight
   validate_compose
-  compose build data-ingestion quant-engine portfolio-engine
+  compose build data-ingestion quant-engine portfolio-engine notification-gateway
   if [[ -n "$backup_dir" ]]; then
     backup_command "$backup_dir"
   else
@@ -758,6 +769,7 @@ migration_status_command() {
   migration_command data-ingestion current --check-heads
   migration_command quant-engine current --check-heads
   migration_command portfolio-engine current --check-heads
+  migration_command notification-gateway current --check-heads
 }
 
 wait_for_postgresql() {
@@ -836,6 +848,7 @@ import_postgresql_command() {
   migration_command data-ingestion current --check-heads
   migration_command quant-engine current --check-heads
   migration_command portfolio-engine current --check-heads
+  migration_command notification-gateway current --check-heads
 
   local timestamp manifest_path=""
   timestamp="$(date -u +%Y%m%dT%H%M%SZ)"
@@ -872,17 +885,20 @@ import_postgresql_command() {
   trap import_on_error ERR
 
   postgres_compose build \
-    data-ingestion quant-engine portfolio-engine migration-runner
+    data-ingestion quant-engine portfolio-engine notification-gateway \
+    migration-runner
   postgres_compose up -d postgresql
   wait_for_postgresql
   postgres_migration_command data-ingestion upgrade head
   postgres_migration_command quant-engine upgrade head
   postgres_migration_command portfolio-engine upgrade head
+  postgres_migration_command notification-gateway upgrade head
 
   local -a runner_args=(
     --market-sqlite /sources/market/data_ingestion.db
     --research-sqlite /sources/research/backtests.db
     --portfolio-sqlite /sources/portfolio/portfolio.db
+    --notification-sqlite /sources/notifications/notifications.db
     --research-source-root /sources/research
     --research-target-artifact-root /target/research-artifacts
     --research-runtime-artifact-root /app/artifacts
@@ -1075,10 +1091,21 @@ restore_command() {
     fail "Backup is missing manifest.json. Use --allow-legacy only for a trusted older backup."
   fi
   local spec filename
+  local initialize_notifications=0
+  local -a restore_specs=()
   for spec in "${VOLUME_SPECS[@]}"; do
     filename="${spec##*:}"
-    [[ -f "$backup_dir/$filename" ]] || fail "Backup is incomplete: missing $filename."
+    if [[ ! -f "$backup_dir/$filename" ]]; then
+      if [[ "$filename" == "notification-gateway-db.tgz" ]] \
+        && [[ "$verified_manifest" -eq 1 || "$allow_legacy" -eq 1 ]]; then
+        info "Warning: backup predates notification destinations; preserving and initializing the notification volume."
+        initialize_notifications=1
+        continue
+      fi
+      fail "Backup is incomplete: missing $filename."
+    fi
     validate_archive "$backup_dir" "$filename"
+    restore_specs+=("$spec")
   done
 
   local running_output service target volume index
@@ -1115,8 +1142,8 @@ restore_command() {
   }
   trap restore_on_error ERR
 
-  for index in "${!VOLUME_SPECS[@]}"; do
-    spec="${VOLUME_SPECS[$index]}"
+  for index in "${!restore_specs[@]}"; do
+    spec="${restore_specs[$index]}"
     IFS=: read -r service target filename <<<"$spec"
     target="/${target#/}"
     volume="$(volume_name "$service" "$target")"
@@ -1134,6 +1161,9 @@ restore_command() {
     rollback_volumes+=("$volume")
   done
 
+  if [[ "$initialize_notifications" -eq 1 ]]; then
+    compose build notification-gateway
+  fi
   [[ "${#running_services[@]}" -eq 0 ]] || compose stop "${running_services[@]}"
   restore_stopped=1
   for index in "${!live_volumes[@]}"; do
@@ -1143,6 +1173,9 @@ restore_command() {
   for index in "${!live_volumes[@]}"; do
     copy_volume "${stage_volumes[$index]}" "${live_volumes[$index]}"
   done
+  if [[ "$initialize_notifications" -eq 1 ]]; then
+    migration_command notification-gateway upgrade head
+  fi
 
   trap - ERR
   for volume in "${stage_volumes[@]}" "${rollback_volumes[@]}"; do

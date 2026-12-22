@@ -110,15 +110,21 @@ docker compose \
   -f docker-compose.yml \
   -f deploy/compose.single-node.yml \
   -f deploy/compose.postgresql.yml \
+  run --rm --no-deps notification-gateway python -m alembic upgrade head
+docker compose \
+  -f docker-compose.yml \
+  -f deploy/compose.single-node.yml \
+  -f deploy/compose.postgresql.yml \
   up -d
 ```
 
 For the remote-lab topology, combine `compose.multi-worker.yml` and
 `compose.postgresql.yml`. The root configuration deliberately declares
-all three storage backends as `sqlite-transition`; that explicit compatibility
+all four storage backends as `sqlite-transition`; that explicit compatibility
 mode preserves the existing `data-ingestion-db`, `quant-engine-db`, and
-`portfolio-db` volumes until the separate import and reconciliation stage
-completes. The PostgreSQL overlay switches all three durable services to
+`portfolio-db` volumes plus the new `notification-gateway-db` volume until the
+separate import and reconciliation stage
+completes. The PostgreSQL overlay switches all four durable services to
 PostgreSQL, mounts every SQLite source read-only, stores oversized research
 artifacts in a separate writable volume, and does not import, delete, or
 rewrite source data. Existing deployments must stay on `sqlite-transition`

@@ -202,6 +202,11 @@ services:
       - QUANT_ENGINE_INTERNAL_TOKEN=${QUANT_ENGINE_INTERNAL_TOKEN:-}
       - NOTIFICATION_GATEWAY_INTERNAL_TOKEN=${NOTIFICATION_GATEWAY_INTERNAL_TOKEN:-}
       - INTERNAL_MAX_REQUEST_BODY_BYTES=${INTERNAL_MAX_REQUEST_BODY_BYTES:-1048576}
+      - AUTH_ENABLED=${AUTH_ENABLED:-false}
+      - PORTFOLIO_TENANT_ID=${PORTFOLIO_TENANT_ID:-00000000-0000-7000-8000-000000000001}
+      - NOTIFICATION_STORAGE_BACKEND=${NOTIFICATION_STORAGE_BACKEND:-sqlite-transition}
+      - NOTIFICATION_DATABASE_URL=${NOTIFICATION_DATABASE_URL:-sqlite+aiosqlite:////app/data/notifications.db}
+      - CREDENTIAL_ENCRYPTION_KEYS=${CREDENTIAL_ENCRYPTION_KEYS:-}
       - SMTP_PORT=${SMTP_PORT:-587}
       - NOTIFY_TELEGRAM_ENABLED=${NOTIFY_TELEGRAM_ENABLED:-true}
       - NOTIFY_DISCORD_ENABLED=${NOTIFY_DISCORD_ENABLED:-true}
@@ -215,6 +220,8 @@ services:
       - NOTIFICATION_MODE=${NOTIFICATION_MODE:-live}
       - TELEGRAM_API_BASE_URL=${TELEGRAM_API_BASE_URL:-https://api.telegram.org}
       - TWILIO_API_BASE_URL=${TWILIO_API_BASE_URL:-https://api.twilio.com}
+    volumes:
+      - notification-gateway-db:/app/data
     networks:
       - trading_network
     depends_on:
@@ -256,3 +263,4 @@ volumes:
   data-ingestion-db:
   quant-engine-db:
   portfolio-db:
+  notification-gateway-db:

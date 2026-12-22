@@ -126,6 +126,7 @@ IMAGES = {
     "data": f"market-analysis-data-operations:{TOKEN}",
     "research": f"market-analysis-research-operations:{TOKEN}",
     "portfolio": f"market-analysis-portfolio-operations:{TOKEN}",
+    "notifications": f"market-analysis-notifications-operations:{TOKEN}",
     "operations": f"market-analysis-postgresql-operations:{TOKEN}",
 }
 PASSWORD = "operations-test-only"
@@ -167,10 +168,18 @@ def main() -> int:
             "data": "services/data-ingestion",
             "research": "services/quant-engine",
             "portfolio": "services/portfolio-engine",
+            "notifications": "services/notification-gateway",
             "operations": "tools/postgresql-operations",
         }
         for name, image in IMAGES.items():
-            run(["docker", "build", "--quiet", "--tag", image, paths[name]])
+            build_command = ["docker", "build", "--quiet", "--tag", image]
+            if name == "notifications":
+                build_command.extend(
+                    ["--file", "services/notification-gateway/Dockerfile", "."]
+                )
+            else:
+                build_command.append(paths[name])
+            run(build_command)
             built.append(image)
         environments = {
             "data": {
@@ -187,8 +196,12 @@ def main() -> int:
                 "DATABASE_URL": ASYNC_URL,
                 "PORTFOLIO_STORAGE_BACKEND": "postgresql",
             },
+            "notifications": {
+                "NOTIFICATION_DATABASE_URL": ASYNC_URL,
+                "NOTIFICATION_STORAGE_BACKEND": "postgresql",
+            },
         }
-        for name in ("data", "research", "portfolio"):
+        for name in ("data", "research", "portfolio", "notifications"):
             service_run(
                 IMAGES[name],
                 environments[name],

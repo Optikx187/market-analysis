@@ -18,6 +18,7 @@ EXPECTED_REVISIONS = {
     "alembic_version": "0005_data",
     "alembic_version_research": "0007_research",
     "alembic_version_portfolio": "0003_portfolio",
+    "alembic_version_notifications": "0001_notifications",
 }
 PRESERVED_EVIDENCE = (
     "research.analysis_subscription_jobs",
@@ -33,6 +34,8 @@ PRESERVED_EVIDENCE = (
     "portfolio.live_execution_audit",
     "operations.import_runs",
     "operations.import_mappings",
+    "notifications.destinations",
+    "notifications.destination_secret_bindings",
 )
 MAINTENANCE_TABLES = (
     "market_data.candles",
@@ -79,7 +82,7 @@ def table_counts(conn) -> dict[str, int]:
         SELECT schemaname, relname
         FROM pg_stat_user_tables
         WHERE schemaname IN
-            ('market_data', 'research', 'portfolio', 'operations')
+            ('market_data', 'research', 'portfolio', 'notifications', 'operations')
         ORDER BY schemaname, relname
         """
     ).fetchall()
@@ -179,6 +182,17 @@ def verify(args: argparse.Namespace) -> None:
 def restore_drill(args: argparse.Namespace) -> None:
     directory = Path(args.directory)
     manifest = verify_manifest(directory)
+    expected_revisions = manifest.get("revisions")
+    if not isinstance(expected_revisions, dict) or not expected_revisions:
+        raise ValueError(
+            "PostgreSQL backup manifest has no migration revisions"
+        )
+    unsupported = set(expected_revisions) - set(EXPECTED_REVISIONS)
+    if unsupported:
+        raise ValueError(
+            "PostgreSQL backup manifest has unsupported migration tables: "
+            + ", ".join(sorted(unsupported))
+        )
     name = f"restore_drill_{uuid.uuid4().hex[:12]}"
     dump = directory / str(manifest["dump_file"])
     try:
@@ -202,10 +216,10 @@ def restore_drill(args: argparse.Namespace) -> None:
                         sql.Identifier(table)
                     )
                 ).fetchone()["version_num"]
-                for table in EXPECTED_REVISIONS
+                for table in expected_revisions
             }
             counts = table_counts(conn)
-        if revisions != manifest["revisions"] or counts != manifest["table_counts"]:
+        if revisions != expected_revisions or counts != manifest["table_counts"]:
             raise RuntimeError("Isolated restore reconciliation failed")
         print(
             json.dumps(

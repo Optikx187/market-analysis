@@ -53,7 +53,7 @@ chmod 600 "$ENV_FILE"
 "${COMPOSE[@]}" config --quiet
 "${COMPOSE[@]}" config --format json >"$ARTIFACT_DIR/compose.json"
 "${COMPOSE[@]}" build
-for service in data-ingestion quant-engine portfolio-engine; do
+for service in data-ingestion quant-engine portfolio-engine notification-gateway; do
   "${COMPOSE[@]}" run --rm --no-deps "$service" alembic upgrade head
 done
 "${COMPOSE[@]}" up --detach --wait --wait-timeout 180

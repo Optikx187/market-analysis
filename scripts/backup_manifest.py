@@ -9,8 +9,8 @@ from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 
 
-BACKUP_FORMAT_VERSION = 1
-ARCHIVES = (
+BACKUP_FORMAT_VERSION = 2
+LEGACY_ARCHIVES = (
     {
         "service": "data-ingestion",
         "target": "/app/data",
@@ -25,6 +25,13 @@ ARCHIVES = (
         "service": "portfolio-engine",
         "target": "/app/data",
         "archive": "portfolio-db.tgz",
+    },
+)
+ARCHIVES = LEGACY_ARCHIVES + (
+    {
+        "service": "notification-gateway",
+        "target": "/app/data",
+        "archive": "notification-gateway-db.tgz",
     },
 )
 
@@ -176,7 +183,7 @@ def load_manifest(backup_dir: Path) -> dict[str, object]:
     if not manifest_path.is_file():
         raise ValueError("backup is missing manifest.json")
     manifest = json.loads(manifest_path.read_text())
-    if manifest.get("format_version") != BACKUP_FORMAT_VERSION:
+    if manifest.get("format_version") not in {1, BACKUP_FORMAT_VERSION}:
         raise ValueError(
             f"unsupported backup format version: {manifest.get('format_version')}"
         )
@@ -202,8 +209,13 @@ def verify_backup(backup_dir: Path) -> tuple[dict[str, object], int, int]:
     manifest = load_manifest(backup_dir)
     database_count = 0
     row_count = 0
-    expected_services = {spec["service"] for spec in ARCHIVES}
-    if len(manifest["volumes"]) != len(ARCHIVES) or not all(
+    archive_specs = (
+        LEGACY_ARCHIVES
+        if manifest["format_version"] == 1
+        else ARCHIVES
+    )
+    expected_services = {spec["service"] for spec in archive_specs}
+    if len(manifest["volumes"]) != len(archive_specs) or not all(
         isinstance(volume, dict) for volume in manifest["volumes"]
     ):
         raise ValueError("manifest volume count does not match this application")
@@ -214,7 +226,7 @@ def verify_backup(backup_dir: Path) -> tuple[dict[str, object], int, int]:
     }
     if actual_services != expected_services:
         raise ValueError("manifest service set does not match this application")
-    for spec in ARCHIVES:
+    for spec in archive_specs:
         volume = manifest_volume(manifest, spec["service"])
         if volume.get("archive") != spec["archive"]:
             raise ValueError(f"unexpected archive for {spec['service']}")
