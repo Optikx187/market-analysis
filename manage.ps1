@@ -508,6 +508,20 @@ function Get-VolumeName([string]$Service, [string]$Target) {
     $format = "{{range .Mounts}}{{if eq .Destination `"$Target`"}}{{.Name}}{{end}}{{end}}"
     $volume = & docker inspect $containerId --format $format
     if ($LASTEXITCODE -ne 0) { Fail "Unable to inspect the $Service data volume." }
+    if ([string]::IsNullOrWhiteSpace("$volume")) {
+        $transientId = Get-ComposeOutput -Arguments @(
+            "run", "-d", "--no-deps", "--entrypoint", "sleep", $Service, "300"
+        )
+        if ([string]::IsNullOrWhiteSpace($transientId)) {
+            Fail "Unable to resolve the configured $Service data volume."
+        }
+        $volume = & docker inspect $transientId --format $format
+        $inspectStatus = $LASTEXITCODE
+        & docker rm -f $transientId *> $null
+        if ($inspectStatus -ne 0) {
+            Fail "Unable to inspect the configured $Service data volume."
+        }
+    }
     return ("$volume").Trim()
 }
 
@@ -770,6 +784,9 @@ function Show-MigrationStatus([string[]]$Arguments) {
     Invoke-MigrationCommand `
         -Service "notification-gateway" `
         -Arguments @("current", "--check-heads")
+    Invoke-MigrationCommand `
+        -Service "notification-gateway" `
+        -Arguments @("current", "--check-heads")
 }
 
 function Wait-ForPostgresql {
@@ -921,6 +938,7 @@ function Import-Postgresql([string[]]$Arguments) {
             "data-ingestion",
             "quant-engine",
             "portfolio-engine",
+            "notification-gateway",
             "migration-runner"
         )
         Invoke-PostgresCompose -Arguments @("up", "-d", "postgresql")
@@ -934,12 +952,17 @@ function Import-Postgresql([string[]]$Arguments) {
         Invoke-PostgresMigrationCommand `
             -Service "portfolio-engine" `
             -Arguments @("upgrade", "head")
+        Invoke-PostgresMigrationCommand `
+            -Service "notification-gateway" `
+            -Arguments @("upgrade", "head")
 
         $runnerArguments = [Collections.Generic.List[string]]::new()
         $runnerArguments.AddRange([string[]]@(
             "--market-sqlite", "/sources/market/data_ingestion.db",
             "--research-sqlite", "/sources/research/backtests.db",
             "--portfolio-sqlite", "/sources/portfolio/portfolio.db",
+            "--notification-sqlite",
+            "/sources/notifications/notification_gateway.db",
             "--research-source-root", "/sources/research",
             "--research-target-artifact-root", "/target/research-artifacts",
             "--research-runtime-artifact-root", "/app/artifacts",
