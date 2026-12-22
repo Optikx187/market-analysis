@@ -1285,6 +1285,9 @@ function Restore-App([string[]]$Arguments) {
             Invoke-Checked -File "docker" -Arguments @("volume", "create", $rollbackVolume)
             $rollbackVolumes.Add($rollbackVolume)
         }
+        if ($initializeNotifications) {
+            Invoke-Compose -Arguments @("build", "notification-gateway")
+        }
         if ($runningServices.Count -gt 0) {
             Invoke-Compose -Arguments (@("stop") + $runningServices)
         }

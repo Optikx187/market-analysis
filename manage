@@ -1161,6 +1161,9 @@ restore_command() {
     rollback_volumes+=("$volume")
   done
 
+  if [[ "$initialize_notifications" -eq 1 ]]; then
+    compose build notification-gateway
+  fi
   [[ "${#running_services[@]}" -eq 0 ]] || compose stop "${running_services[@]}"
   restore_stopped=1
   for index in "${!live_volumes[@]}"; do
