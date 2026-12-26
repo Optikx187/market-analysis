@@ -190,7 +190,7 @@ def _message(event: dict[str, Any]) -> tuple[str | None, str]:
             raw_url
             if urlparse(raw_url).scheme
             else urljoin(
-                f"{settings.PUBLIC_BASE_URL.rstrip('/')}/",
+                f"{settings.public_base_url}/",
                 raw_url,
             )
         )

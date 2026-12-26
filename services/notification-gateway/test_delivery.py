@@ -168,6 +168,30 @@ def test_delivery_message_expands_relative_dashboard_links(
     )
 
 
+def test_delivery_message_derives_custom_frontend_port(
+    monkeypatch,
+):
+    monkeypatch.setattr(delivery.settings, "PUBLIC_BASE_URL", "")
+    monkeypatch.setattr(delivery.settings, "FRONTEND_PORT", 3141)
+    _subject, message = delivery._message(
+        {
+            "event_type": "analysis.recommendation.generated",
+            "summary": {"body": "Review analysis"},
+            "deep_links": [
+                {
+                    "label": "Open analysis",
+                    "url": "/analysis/runs/run-1",
+                }
+            ],
+        }
+    )
+
+    assert (
+        "Open analysis: http://localhost:3141/analysis/runs/run-1"
+        in message
+    )
+
+
 def test_outbox_is_idempotent_and_delivers_each_destination_once(
     delivery_client,
 ):
