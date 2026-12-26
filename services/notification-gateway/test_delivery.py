@@ -638,6 +638,10 @@ def test_delivery_operations_are_tenant_scoped(delivery_client):
         app.dependency_overrides.pop(delivery._write_audience, None)
 
     assert operations.status_code == 200
-    assert operations.json() == {"counts": {}, "deliveries": []}
+    assert operations.json() == {
+        "counts": {},
+        "deliveries": [],
+        "has_more": False,
+    }
     assert detail.status_code == 404
     assert replay.status_code == 404
