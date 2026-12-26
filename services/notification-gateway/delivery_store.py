@@ -196,6 +196,13 @@ async def _reconcile_outbox(
     *,
     now: datetime,
 ) -> None:
+    event = await db.scalar(
+        select(NotificationOutboxEvent)
+        .where(NotificationOutboxEvent.id == outbox_event_id)
+        .with_for_update()
+    )
+    if event is None:
+        return
     statuses = (
         await db.scalars(
             select(NotificationDelivery.status).where(
@@ -203,8 +210,7 @@ async def _reconcile_outbox(
             )
         )
     ).all()
-    event = await db.get(NotificationOutboxEvent, outbox_event_id)
-    if event is None or not statuses:
+    if not statuses:
         return
     if any(status in ACTIVE_DELIVERY_STATUSES for status in statuses):
         event.status = "pending"
