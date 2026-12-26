@@ -16,6 +16,7 @@ from delivery_store import (
     claim_next_delivery,
     complete_delivery,
     fail_delivery,
+    renew_delivery_lease,
 )
 from destination_adapters import (
     DeliveryAdapterError,
@@ -274,7 +275,44 @@ async def run_once(
         provider=delivery.provider,
         attempt_count=delivery.attempt_count,
     )
-    await _dispatch(delivery.id, owner, adapter=adapter)
+    stopped = asyncio.Event()
+
+    async def heartbeat() -> None:
+        interval = max(
+            1.0,
+            settings.NOTIFICATION_DELIVERY_LEASE_SECONDS / 3,
+        )
+        while True:
+            try:
+                await asyncio.wait_for(stopped.wait(), timeout=interval)
+                return
+            except asyncio.TimeoutError:
+                async with database.async_session() as heartbeat_db:
+                    renewed = await renew_delivery_lease(
+                        heartbeat_db,
+                        delivery.id,
+                        owner,
+                        lease_seconds=(
+                            settings.NOTIFICATION_DELIVERY_LEASE_SECONDS
+                        ),
+                    )
+                if not renewed:
+                    return
+
+    heartbeat_task = asyncio.create_task(heartbeat())
+    try:
+        await _dispatch(delivery.id, owner, adapter=adapter)
+    except RuntimeError as exc:
+        if str(exc) != "Notification delivery lease was lost":
+            raise
+        _log_event(
+            "notification_delivery_lease_lost",
+            delivery_id=delivery.id,
+            worker_id=owner,
+        )
+    finally:
+        stopped.set()
+        await heartbeat_task
     return True
 
 

@@ -9,7 +9,7 @@ from models import (
     NotificationDeliveryAttempt,
     NotificationOutboxEvent,
 )
-from sqlalchemy import and_, func, or_, select, text
+from sqlalchemy import and_, func, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 
@@ -163,6 +163,31 @@ async def claim_next_delivery(
     await db.commit()
     await db.refresh(row)
     return row
+
+
+async def renew_delivery_lease(
+    db: AsyncSession,
+    delivery_id: uuid.UUID,
+    owner: str,
+    *,
+    lease_seconds: int,
+    now: datetime | None = None,
+) -> bool:
+    current = utc_now(now)
+    result = await db.execute(
+        update(NotificationDelivery)
+        .where(
+            NotificationDelivery.id == delivery_id,
+            NotificationDelivery.status == "running",
+            NotificationDelivery.lease_owner == owner,
+        )
+        .values(
+            lease_expires_at=current + timedelta(seconds=lease_seconds),
+            updated_at=current,
+        )
+    )
+    await db.commit()
+    return result.rowcount == 1
 
 
 async def _reconcile_outbox(

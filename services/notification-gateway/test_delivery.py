@@ -361,6 +361,50 @@ def test_expired_worker_lease_is_taken_over_without_double_completion(
     ]
 
 
+def test_active_worker_renews_lease_during_slow_provider_call(
+    delivery_client,
+    monkeypatch,
+):
+    client, session_factory = delivery_client
+    destination_id = _destination(client, "Slow provider")
+    _route(client, [destination_id])
+    assert _enqueue(client, _event()).status_code == 202
+    monkeypatch.setattr(
+        delivery_worker.settings,
+        "NOTIFICATION_DELIVERY_LEASE_SECONDS",
+        3,
+    )
+
+    async def slow_success(**_kwargs):
+        await asyncio.sleep(4)
+        return DeliveryAdapterResult(
+            provider_message_id="slow-success",
+            provider_metadata={"adapter": "slow-fixture"},
+        )
+
+    async def scenario():
+        worker = asyncio.create_task(
+            delivery_worker.run_once(
+                "worker-slow",
+                adapter=slow_success,
+            )
+        )
+        await asyncio.sleep(3.5)
+        async with session_factory() as session:
+            takeover = await claim_next_delivery(
+                session,
+                "worker-takeover",
+                lease_seconds=3,
+            )
+        assert takeover is None
+        assert await worker is True
+
+    asyncio.run(scenario())
+    completed = client.get("/api/notify/deliveries").json()
+    assert completed["counts"] == {"succeeded": 1}
+    assert completed["deliveries"][0]["attempt_count"] == 1
+
+
 def test_final_expired_lease_becomes_dead_letter(delivery_client):
     client, session_factory = delivery_client
     destination_id = _destination(client, "Expired final lease")
