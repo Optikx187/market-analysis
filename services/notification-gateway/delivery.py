@@ -81,6 +81,7 @@ class DeliveryResponse(BaseModel):
 class DeliveryOperationsResponse(BaseModel):
     counts: dict[str, int]
     deliveries: list[DeliveryResponse]
+    has_more: bool
 
 
 def _internal_audience(request: Request, event: dict[str, Any]) -> Audience:
@@ -478,6 +479,7 @@ async def list_deliveries(
     ]
     | None = None,
     limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
     audience: Audience = Depends(_read_audience),
     db: AsyncSession = Depends(get_db),
 ):
@@ -485,11 +487,14 @@ async def list_deliveries(
         select(NotificationDelivery)
         .where(NotificationDelivery.tenant_id == audience.tenant_id)
         .order_by(NotificationDelivery.created_at.desc())
-        .limit(limit)
+        .offset(offset)
+        .limit(limit + 1)
     )
     if status is not None:
         statement = statement.where(NotificationDelivery.status == status)
-    rows = (await db.scalars(statement)).all()
+    rows = list((await db.scalars(statement)).all())
+    has_more = len(rows) > limit
+    rows = rows[:limit]
     counts = (
         await db.execute(
             select(NotificationDelivery.status, func.count())
@@ -503,6 +508,7 @@ async def list_deliveries(
             await _serialize_delivery(db, row, include_attempts=False)
             for row in rows
         ],
+        has_more=has_more,
     )
 
 

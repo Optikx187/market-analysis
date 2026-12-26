@@ -40,6 +40,7 @@ export default function NotificationDeliveryPanel({
     Partial<Record<NotificationDeliveryStatus, number>>
   >({});
   const [selected, setSelected] = useState<NotificationDelivery | null>(null);
+  const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(true);
   const [pendingId, setPendingId] = useState<string | null>(null);
   const [message, setMessage] = useState<{
@@ -47,14 +48,18 @@ export default function NotificationDeliveryPanel({
     text: string;
   } | null>(null);
 
-  const load = async (selectedStatus = status) => {
+  const load = async (selectedStatus = status, append = false) => {
     setLoading(true);
     try {
       const result = await fetchNotificationDeliveries(
         selectedStatus || undefined,
+        append ? deliveries.length : 0,
       );
-      setDeliveries(result.deliveries);
+      setDeliveries((current) =>
+        append ? [...current, ...result.deliveries] : result.deliveries,
+      );
       setCounts(result.counts);
+      setHasMore(result.has_more);
     } catch (error) {
       setMessage({
         type: "error",
@@ -239,6 +244,16 @@ export default function NotificationDeliveryPanel({
           ))
         )}
       </div>
+      {hasMore && (
+        <button
+          className="mt-3 rounded bg-[var(--secondary)] px-3 py-1 text-xs disabled:opacity-50"
+          disabled={loading}
+          onClick={() => void load(status, true)}
+          type="button"
+        >
+          Load more
+        </button>
+      )}
 
       {selected && (
         <div className="mt-3 rounded border border-[var(--primary)]/40 p-3">

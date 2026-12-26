@@ -876,14 +876,19 @@ export interface NotificationDelivery {
 export interface NotificationDeliveryOperations {
   counts: Partial<Record<NotificationDeliveryStatus, number>>;
   deliveries: NotificationDelivery[];
+  has_more: boolean;
 }
 
 export const fetchNotificationDeliveries = (
   status?: NotificationDeliveryStatus,
+  offset = 0,
 ) =>
   api
     .get<NotificationDeliveryOperations>("/notify/deliveries", {
-      params: status ? { status } : undefined,
+      params: {
+        ...(status ? { status } : {}),
+        offset,
+      },
     })
     .then((response) => response.data);
 

@@ -290,6 +290,50 @@ def test_dead_letter_is_visible_authorized_and_replayable(
     ]
 
 
+def test_dead_letter_history_is_paginated(
+    delivery_client,
+):
+    client, _session_factory = delivery_client
+    destination_ids = [
+        _destination(client, "Dead letter newest"),
+        _destination(client, "Dead letter oldest"),
+    ]
+    _route(client, destination_ids)
+    assert _enqueue(client, _event()).status_code == 202
+
+    async def permanent_failure(**_kwargs):
+        raise DeliveryAdapterError(
+            "provider_rejected",
+            "Provider rejected delivery",
+            retryable=False,
+        )
+
+    assert asyncio.run(
+        delivery_worker.run_once(
+            "worker-page-1",
+            adapter=permanent_failure,
+        )
+    )
+    assert asyncio.run(
+        delivery_worker.run_once(
+            "worker-page-2",
+            adapter=permanent_failure,
+        )
+    )
+    first = client.get(
+        "/api/notify/deliveries",
+        params={"status": "dead_letter", "limit": 1},
+    ).json()
+    second = client.get(
+        "/api/notify/deliveries",
+        params={"status": "dead_letter", "limit": 1, "offset": 1},
+    ).json()
+
+    assert first["has_more"] is True
+    assert second["has_more"] is False
+    assert first["deliveries"][0]["id"] != second["deliveries"][0]["id"]
+
+
 def test_expired_dead_letter_cannot_be_replayed(
     delivery_client,
 ):
