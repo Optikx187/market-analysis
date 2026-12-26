@@ -834,7 +834,7 @@ async def _enqueue_notification_event(event: dict[str, object]) -> bool:
                 timeout=5,
             )
             resp.raise_for_status()
-        return True
+        return resp.json().get("routing_outcome") == "route"
     except Exception as error:
         logger.error(
             "Failed to persist notification event: %s",

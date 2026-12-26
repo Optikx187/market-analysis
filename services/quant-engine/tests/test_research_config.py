@@ -93,6 +93,48 @@ def test_scanner_notification_uses_durable_event_boundary(
     assert event["research_only"] is True
 
 
+@pytest.mark.parametrize(
+    ("routing_outcome", "expected"),
+    [
+        ("route", True),
+        ("suppressed", False),
+        ("drop", False),
+    ],
+)
+def test_scanner_notification_only_marks_routed_events_sent(
+    monkeypatch: pytest.MonkeyPatch,
+    routing_outcome: str,
+    expected: bool,
+) -> None:
+    class Response:
+        @staticmethod
+        def raise_for_status() -> None:
+            return None
+
+        @staticmethod
+        def json() -> dict[str, str]:
+            return {"routing_outcome": routing_outcome}
+
+    class Client:
+        def __init__(self, **_kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return None
+
+        async def post(self, *_args, **_kwargs):
+            return Response()
+
+    monkeypatch.setattr(main.httpx, "AsyncClient", Client)
+
+    assert asyncio.run(
+        main._enqueue_notification_event({"event_id": "event-1"})
+    ) is expected
+
+
 def test_data_calls_forward_active_authenticated_workspace(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
