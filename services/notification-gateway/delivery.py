@@ -4,6 +4,7 @@ import hashlib
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
+from urllib.parse import urljoin, urlparse
 
 from config import settings
 from database import get_db
@@ -175,13 +176,24 @@ def _message(event: dict[str, Any]) -> tuple[str | None, str]:
     disclaimer = str(summary.get("disclaimer") or "").strip()
     raw_deep_links = event.get("deep_links")
     deep_links = raw_deep_links if isinstance(raw_deep_links, list) else []
-    links = [
-        f"{item['label']}: {item['url']}"
-        for item in deep_links
-        if isinstance(item, dict)
-        and item.get("label")
-        and item.get("url")
-    ]
+    links = []
+    for item in deep_links:
+        if (
+            not isinstance(item, dict)
+            or not item.get("label")
+            or not item.get("url")
+        ):
+            continue
+        raw_url = str(item["url"])
+        url = (
+            raw_url
+            if urlparse(raw_url).scheme
+            else urljoin(
+                f"{settings.PUBLIC_BASE_URL.rstrip('/')}/",
+                raw_url,
+            )
+        )
+        links.append(f"{item['label']}: {url}")
     parts = [body]
     if disclaimer:
         parts.append(disclaimer)

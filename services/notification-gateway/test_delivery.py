@@ -141,6 +141,33 @@ def _enqueue(client: TestClient, event_payload: dict):
     )
 
 
+def test_delivery_message_expands_relative_dashboard_links(
+    monkeypatch,
+):
+    monkeypatch.setattr(
+        delivery.settings,
+        "PUBLIC_BASE_URL",
+        "https://market.example",
+    )
+    _subject, message = delivery._message(
+        {
+            "event_type": "analysis.recommendation.generated",
+            "summary": {"body": "Review analysis"},
+            "deep_links": [
+                {
+                    "label": "Open analysis",
+                    "url": "/analysis/runs/run-1",
+                }
+            ],
+        }
+    )
+
+    assert (
+        "Open analysis: https://market.example/analysis/runs/run-1"
+        in message
+    )
+
+
 def test_outbox_is_idempotent_and_delivers_each_destination_once(
     delivery_client,
 ):
