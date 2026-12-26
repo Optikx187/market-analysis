@@ -789,6 +789,26 @@ def main() -> int:
             "analysis.recommendation.v1|Imported Discord",
             "notification routing reconciliation",
         )
+        assert_equal(
+            psql(
+                postgres,
+                "import_test",
+                "SELECT event.tenant_id::text || '|' || event.status || '|' || "
+                "delivery.status || '|' || delivery.provider_message_id || '|' || "
+                "attempt.outcome || '|' || "
+                "(attempt.provider_response ->> 'adapter') "
+                "FROM notifications.outbox_events AS event "
+                "JOIN notifications.deliveries AS delivery "
+                "ON delivery.outbox_event_id = event.id "
+                "AND delivery.tenant_id = event.tenant_id "
+                "JOIN notifications.delivery_attempts AS attempt "
+                "ON attempt.delivery_id = delivery.id "
+                "AND attempt.tenant_id = delivery.tenant_id",
+            ),
+            "11111111-1111-4111-8111-111111111111|completed|succeeded|"
+            "fake-discord-imported|succeeded|deterministic-fake",
+            "notification delivery reconciliation",
+        )
         for path, before in source_hashes.items():
             assert_equal(sha256(path), before, f"source unchanged {path.name}")
 
@@ -866,7 +886,7 @@ def main() -> int:
             "duplicate conflicts, exact finance, artifacts, durable scanner "
             "state, tenant analysis subscriptions, immutable "
             "recommendations, encrypted notification destinations, routing "
-            "policies, and "
+            "policies, delivery receipts, and "
             "fail-closed live controls."
         )
         return 0

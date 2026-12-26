@@ -32,6 +32,14 @@ services:
     volumes:
       - multi-worker-notification-gateway-db:/app/data
 
+  notification-delivery-worker:
+    environment:
+      DEPLOYMENT_PROFILE: multi-worker
+    volumes:
+      - multi-worker-notification-gateway-db:/app/data
+    deploy:
+      replicas: ${NOTIFICATION_WORKER_REPLICAS:-2}
+
 volumes:
   multi-worker-data-ingestion-db:
   multi-worker-quant-engine-db:

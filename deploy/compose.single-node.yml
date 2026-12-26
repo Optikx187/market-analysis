@@ -18,3 +18,7 @@ services:
   notification-gateway:
     environment:
       DEPLOYMENT_PROFILE: single-node
+
+  notification-delivery-worker:
+    environment:
+      DEPLOYMENT_PROFILE: single-node

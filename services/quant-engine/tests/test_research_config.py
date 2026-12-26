@@ -1,4 +1,5 @@
 import asyncio
+from unittest.mock import AsyncMock
 
 import pytest
 from fastapi import HTTPException
@@ -51,6 +52,45 @@ def test_quant_internal_calls_use_quant_identity(
         "X-Organization-Id": main.settings.PORTFOLIO_TENANT_ID,
         "X-User-Key": main.settings.RESEARCH_USER_KEY,
     }
+
+
+def test_scanner_notification_uses_durable_event_boundary(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    enqueue = AsyncMock(return_value=True)
+    monkeypatch.setattr(main, "_enqueue_notification_event", enqueue)
+
+    queued = asyncio.run(
+        main._send_notification(
+            {
+                "ticker": "AAPL",
+                "direction": "BUY",
+                "trigger_price": 201.25,
+                "asset_type": "stock",
+                "_tenant_id": (
+                    "00000000-0000-7000-8000-000000000001"
+                ),
+                "_user_key": "default",
+                "_source_event_id": (
+                    "018f0c8a-7b9d-7cc2-9b34-000000000901"
+                ),
+                "_run_id": "scanner-run-1",
+            }
+        )
+    )
+
+    assert queued is True
+    event = enqueue.await_args.args[0]
+    assert event["event_id"] == (
+        "018f0c8a-7b9d-7cc2-9b34-000000000901"
+    )
+    assert event["event_type"] == "analysis.recommendation.generated"
+    assert event["payload"]["data"]["module_key"] == (
+        "current-signal-analysis"
+    )
+    assert event["payload"]["data"]["recommendation"]["ticker"] == "AAPL"
+    assert "_tenant_id" not in event["payload"]["data"]["recommendation"]
+    assert event["research_only"] is True
 
 
 def test_data_calls_forward_active_authenticated_workspace(

@@ -18,7 +18,7 @@ EXPECTED_REVISIONS = {
     "alembic_version": "0005_data",
     "alembic_version_research": "0007_research",
     "alembic_version_portfolio": "0003_portfolio",
-    "alembic_version_notifications": "0002_notification_routing",
+    "alembic_version_notifications": "0003_notification_delivery",
 }
 PRESERVED_EVIDENCE = (
     "research.analysis_subscription_jobs",
@@ -36,6 +36,9 @@ PRESERVED_EVIDENCE = (
     "operations.import_mappings",
     "notifications.destinations",
     "notifications.destination_secret_bindings",
+    "notifications.outbox_events",
+    "notifications.deliveries",
+    "notifications.delivery_attempts",
 )
 MAINTENANCE_TABLES = (
     "market_data.candles",

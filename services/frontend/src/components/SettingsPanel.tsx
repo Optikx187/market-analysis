@@ -16,6 +16,7 @@ import {
 import type { DeepLinkFocus } from "@/lib/deepLink";
 import OrganizationPanel from "@/components/OrganizationPanel";
 import NotificationDestinationsPanel from "@/components/NotificationDestinationsPanel";
+import NotificationDeliveryPanel from "@/components/NotificationDeliveryPanel";
 import NotificationRoutingPanel from "@/components/NotificationRoutingPanel";
 
 interface EditingService {
@@ -242,6 +243,7 @@ export default function SettingsPanel({
 
       <NotificationDestinationsPanel canManage={canManageNotifications} />
       <NotificationRoutingPanel canManage={canManageNotifications} />
+      <NotificationDeliveryPanel canManage={canManageNotifications} />
 
       <div className="mb-4 rounded border p-3">
         <div className="text-sm font-medium">Protected settings access</div>

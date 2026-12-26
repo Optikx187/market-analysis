@@ -13,6 +13,9 @@ SECOND_ORGANIZATION_ID = "22222222-2222-4222-8222-222222222222"
 DESTINATION_ID = "33333333-3333-4333-8333-333333333333"
 DESTINATION_SECRET_ID = "44444444-4444-4444-8444-444444444444"
 ROUTING_RULE_ID = "55555555-5555-4555-8555-555555555555"
+OUTBOX_EVENT_ID = "66666666-6666-4666-8666-666666666666"
+DELIVERY_ID = "77777777-7777-4777-8777-777777777777"
+DELIVERY_ATTEMPT_ID = "88888888-8888-4888-8888-888888888888"
 
 
 def insert(
@@ -1006,6 +1009,89 @@ def seed_notifications(root: Path) -> None:
         {
             "tenant_id": OWNER_ORGANIZATION_ID,
             "destination_id": DESTINATION_ID,
+        },
+    )
+    insert(
+        connection,
+        "outbox_events",
+        {
+            "id": OUTBOX_EVENT_ID,
+            "tenant_id": OWNER_ORGANIZATION_ID,
+            "user_key": "alice",
+            "source_event_id": "99999999-9999-4999-8999-999999999999",
+            "event_type": "analysis.recommendation.generated",
+            "event_payload": json.dumps(
+                {
+                    "event_id": "99999999-9999-4999-8999-999999999999",
+                    "event_type": "analysis.recommendation.generated",
+                    "tenant_id": OWNER_ORGANIZATION_ID,
+                }
+            ),
+            "subject": "Imported AAPL recommendation",
+            "message": "Review the imported AAPL recommendation.",
+            "deduplication_key": "analysis:imported:aapl",
+            "deduplication_window_seconds": 300,
+            "cooldown_seconds": 30,
+            "routing_outcome": "route",
+            "matched_rule_id": ROUTING_RULE_ID,
+            "routing_reason": "Matched imported routing rule",
+            "status": "completed",
+            "destination_count": 1,
+            "created_at": "2026-01-05T12:01:00+00:00",
+            "updated_at": "2026-01-05T12:02:00+00:00",
+            "completed_at": "2026-01-05T12:02:00+00:00",
+        },
+    )
+    insert(
+        connection,
+        "deliveries",
+        {
+            "id": DELIVERY_ID,
+            "outbox_event_id": OUTBOX_EVENT_ID,
+            "tenant_id": OWNER_ORGANIZATION_ID,
+            "destination_id": DESTINATION_ID,
+            "destination_name": "Imported Discord",
+            "provider": "discord",
+            "status": "succeeded",
+            "attempt_count": 1,
+            "max_attempts": 5,
+            "available_at": "2026-01-05T12:01:00+00:00",
+            "lease_owner": None,
+            "lease_expires_at": None,
+            "idempotency_key": "delivery:imported-aapl",
+            "provider_message_id": "fake-discord-imported",
+            "provider_response": json.dumps(
+                {"adapter": "deterministic-fake"}
+            ),
+            "last_error_code": None,
+            "last_error_message": None,
+            "last_attempt_at": "2026-01-05T12:01:30+00:00",
+            "completed_at": "2026-01-05T12:02:00+00:00",
+            "dead_lettered_at": None,
+            "replay_count": 0,
+            "created_at": "2026-01-05T12:01:00+00:00",
+            "updated_at": "2026-01-05T12:02:00+00:00",
+        },
+    )
+    insert(
+        connection,
+        "delivery_attempts",
+        {
+            "id": DELIVERY_ATTEMPT_ID,
+            "delivery_id": DELIVERY_ID,
+            "tenant_id": OWNER_ORGANIZATION_ID,
+            "attempt_number": 1,
+            "worker_id": "notification-worker:fixture",
+            "outcome": "succeeded",
+            "provider_message_id": "fake-discord-imported",
+            "provider_response": json.dumps(
+                {"adapter": "deterministic-fake"}
+            ),
+            "error_code": None,
+            "error_message": None,
+            "retry_after_seconds": None,
+            "started_at": "2026-01-05T12:01:30+00:00",
+            "completed_at": "2026-01-05T12:02:00+00:00",
         },
     )
     connection.commit()
