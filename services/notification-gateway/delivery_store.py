@@ -353,6 +353,14 @@ async def replay_dead_letter(
     if delivery.status != "dead_letter":
         raise ValueError("Only dead-letter deliveries can be replayed")
     current = utc_now(now)
+    event = await db.get(NotificationOutboxEvent, delivery.outbox_event_id)
+    if event is None:
+        raise ValueError("Notification event is unavailable")
+    expires_at = datetime.fromisoformat(
+        str(event.event_payload["expires_at"]).replace("Z", "+00:00")
+    )
+    if utc_now(expires_at) <= current:
+        raise ValueError("Expired notification deliveries cannot be replayed")
     delivery.status = "queued"
     delivery.max_attempts += max(1, delivery.max_attempts)
     delivery.available_at = current
@@ -364,11 +372,9 @@ async def replay_dead_letter(
     delivery.completed_at = None
     delivery.replay_count += 1
     delivery.updated_at = current
-    event = await db.get(NotificationOutboxEvent, delivery.outbox_event_id)
-    if event is not None:
-        event.status = "pending"
-        event.completed_at = None
-        event.updated_at = current
+    event.status = "pending"
+    event.completed_at = None
+    event.updated_at = current
     await db.commit()
 
 

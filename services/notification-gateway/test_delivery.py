@@ -25,7 +25,7 @@ from destination_adapters import (
 )
 from fastapi.testclient import TestClient
 from main import app
-from models import NotificationDelivery
+from models import NotificationDelivery, NotificationOutboxEvent
 from sqlalchemy import event, select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
@@ -288,6 +288,53 @@ def test_dead_letter_is_visible_authorized_and_replayable(
         2,
         3,
     ]
+
+
+def test_expired_dead_letter_cannot_be_replayed(
+    delivery_client,
+):
+    client, session_factory = delivery_client
+    destination_id = _destination(client, "Expired replay")
+    _route(client, [destination_id])
+    assert _enqueue(client, _event()).status_code == 202
+
+    async def permanent_failure(**_kwargs):
+        raise DeliveryAdapterError(
+            "provider_rejected",
+            "Provider rejected delivery",
+            retryable=False,
+        )
+
+    assert asyncio.run(
+        delivery_worker.run_once(
+            "worker-expired-replay",
+            adapter=permanent_failure,
+        )
+    )
+    delivery_id = client.get(
+        "/api/notify/deliveries",
+        params={"status": "dead_letter"},
+    ).json()["deliveries"][0]["id"]
+
+    async def expire_event():
+        async with session_factory() as session:
+            event_row = await session.scalar(
+                select(NotificationOutboxEvent)
+            )
+            assert event_row is not None
+            payload = dict(event_row.event_payload)
+            payload["expires_at"] = (
+                datetime.now(timezone.utc) - timedelta(minutes=1)
+            ).isoformat()
+            event_row.event_payload = payload
+            await session.commit()
+
+    asyncio.run(expire_event())
+    replayed = client.post(
+        f"/api/notify/deliveries/{delivery_id}/replay"
+    )
+    assert replayed.status_code == 409
+    assert "expired" in replayed.json()["detail"].lower()
 
 
 def test_expired_worker_lease_is_taken_over_without_double_completion(
