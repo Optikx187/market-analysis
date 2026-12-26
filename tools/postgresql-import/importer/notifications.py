@@ -16,6 +16,9 @@ TABLE_ORDER = (
     "routing_rules",
     "routing_rule_destinations",
     "routing_default_destinations",
+    "outbox_events",
+    "deliveries",
+    "delivery_attempts",
 )
 
 TABLE_KEYS = {
@@ -29,6 +32,9 @@ TABLE_KEYS = {
         "tenant_id",
     ),
     "routing_default_destinations": ("tenant_id", "destination_id"),
+    "outbox_events": ("id",),
+    "deliveries": ("id",),
+    "delivery_attempts": ("id",),
 }
 
 EXPECTED_COLUMNS = {
@@ -57,6 +63,28 @@ EXPECTED_COLUMNS = {
         "rule_id", "destination_id", "tenant_id",
     },
     "routing_default_destinations": {"tenant_id", "destination_id"},
+    "outbox_events": {
+        "id", "tenant_id", "user_key", "source_event_id", "event_type",
+        "event_payload", "subject", "message", "deduplication_key",
+        "deduplication_window_seconds", "cooldown_seconds",
+        "routing_outcome", "matched_rule_id", "routing_reason", "status",
+        "destination_count", "created_at", "updated_at", "completed_at",
+    },
+    "deliveries": {
+        "id", "outbox_event_id", "tenant_id", "destination_id",
+        "destination_name", "provider", "status", "attempt_count",
+        "max_attempts", "available_at", "lease_owner", "lease_expires_at",
+        "idempotency_key", "provider_message_id", "provider_response",
+        "last_error_code", "last_error_message", "last_attempt_at",
+        "completed_at", "dead_lettered_at", "replay_count", "created_at",
+        "updated_at",
+    },
+    "delivery_attempts": {
+        "id", "delivery_id", "tenant_id", "attempt_number", "worker_id",
+        "outcome", "provider_message_id", "provider_response", "error_code",
+        "error_message", "retry_after_seconds", "started_at",
+        "completed_at",
+    },
 }
 
 
@@ -77,10 +105,19 @@ def _transform_row(
         "destination_id",
         "secret_reference",
         "rule_id",
+        "outbox_event_id",
+        "delivery_id",
+        "matched_rule_id",
     ):
         if field in values and values[field] is not None:
             values[field] = str(uuid.UUID(str(values[field])))
-    for field in ("masked_configuration", "provider_metadata", "conditions"):
+    for field in (
+        "masked_configuration",
+        "provider_metadata",
+        "conditions",
+        "event_payload",
+        "provider_response",
+    ):
         if field in values:
             values[field] = _json_value(values[field])
     for field in ("enabled", "critical_bypass_quiet_hours"):
@@ -88,6 +125,12 @@ def _transform_row(
             values[field] = bool(values[field])
     for field in (
         "last_verified_at",
+        "available_at",
+        "lease_expires_at",
+        "last_attempt_at",
+        "completed_at",
+        "dead_lettered_at",
+        "started_at",
         "created_at",
         "updated_at",
     ):
@@ -153,6 +196,8 @@ def import_notifications(
                         "masked_configuration",
                         "provider_metadata",
                         "conditions",
+                        "event_payload",
+                        "provider_response",
                     ):
                         if field in persisted_values:
                             persisted_values[field] = Jsonb(

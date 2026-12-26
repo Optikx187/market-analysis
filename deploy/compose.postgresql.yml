@@ -120,6 +120,22 @@ services:
       portfolio-engine:
         condition: service_started
 
+  notification-delivery-worker:
+    environment:
+      NOTIFICATION_STORAGE_BACKEND: postgresql
+      NOTIFICATION_DATABASE_URL: >-
+        postgresql+asyncpg://${MARKET_DATA_POSTGRES_USER:-market_analysis}:${MARKET_DATA_POSTGRES_PASSWORD:-market-analysis-local}@postgresql:5432/${MARKET_DATA_POSTGRES_DB:-market_analysis}
+    volumes:
+      - type: volume
+        source: notification-gateway-db
+        target: /app/data
+        read_only: true
+    depends_on:
+      postgresql:
+        condition: service_healthy
+      notification-gateway:
+        condition: service_healthy
+
   migration-runner:
     profiles:
       - postgresql

@@ -215,9 +215,15 @@ services:
       - NOTIFY_SMS_ENABLED=${NOTIFY_SMS_ENABLED:-true}
       - PORTFOLIO_ENGINE_URL=http://portfolio-engine:8002
       - DEPLOYMENT_PROFILE=${DEPLOYMENT_PROFILE:-single-node}
-      - PUBLIC_BASE_URL=${PUBLIC_BASE_URL:-http://localhost:3000}
+      - PUBLIC_BASE_URL=${PUBLIC_BASE_URL:-}
+      - FRONTEND_PORT=${FRONTEND_PORT:-3000}
       - ALLOWED_ORIGINS=${ALLOWED_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
       - NOTIFICATION_MODE=${NOTIFICATION_MODE:-live}
+      - NOTIFICATION_WORKER_POLL_SECONDS=${NOTIFICATION_WORKER_POLL_SECONDS:-2}
+      - NOTIFICATION_DELIVERY_LEASE_SECONDS=${NOTIFICATION_DELIVERY_LEASE_SECONDS:-120}
+      - NOTIFICATION_DELIVERY_MAX_ATTEMPTS=${NOTIFICATION_DELIVERY_MAX_ATTEMPTS:-5}
+      - NOTIFICATION_RETRY_BASE_SECONDS=${NOTIFICATION_RETRY_BASE_SECONDS:-5}
+      - NOTIFICATION_RETRY_MAX_SECONDS=${NOTIFICATION_RETRY_MAX_SECONDS:-900}
       - TELEGRAM_API_BASE_URL=${TELEGRAM_API_BASE_URL:-https://api.telegram.org}
       - TWILIO_API_BASE_URL=${TWILIO_API_BASE_URL:-https://api.twilio.com}
     volumes:
@@ -229,6 +235,48 @@ services:
         condition: service_healthy
       portfolio-engine:
         condition: service_started
+    healthcheck:
+      test: ["CMD", "python", "-c", "import httpx; httpx.get('http://localhost:8003/health').raise_for_status()"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+  notification-delivery-worker:
+    build:
+      context: .
+      dockerfile: services/notification-gateway/Dockerfile
+    command: ["python", "delivery_worker.py"]
+    environment:
+      - INTERNAL_SERVICE_AUTH_MODE=${INTERNAL_SERVICE_AUTH_MODE:-required}
+      - AUTH_ENABLED=${AUTH_ENABLED:-false}
+      - PORTFOLIO_TENANT_ID=${PORTFOLIO_TENANT_ID:-00000000-0000-7000-8000-000000000001}
+      - NOTIFICATION_STORAGE_BACKEND=${NOTIFICATION_STORAGE_BACKEND:-sqlite-transition}
+      - NOTIFICATION_DATABASE_URL=${NOTIFICATION_DATABASE_URL:-sqlite+aiosqlite:////app/data/notifications.db}
+      - CREDENTIAL_ENCRYPTION_KEYS=${CREDENTIAL_ENCRYPTION_KEYS:-}
+      - SMTP_PORT=${SMTP_PORT:-587}
+      - NOTIFICATION_MODE=${NOTIFICATION_MODE:-live}
+      - NOTIFICATION_WORKER_POLL_SECONDS=${NOTIFICATION_WORKER_POLL_SECONDS:-2}
+      - NOTIFICATION_DELIVERY_LEASE_SECONDS=${NOTIFICATION_DELIVERY_LEASE_SECONDS:-120}
+      - NOTIFICATION_DELIVERY_MAX_ATTEMPTS=${NOTIFICATION_DELIVERY_MAX_ATTEMPTS:-5}
+      - NOTIFICATION_RETRY_BASE_SECONDS=${NOTIFICATION_RETRY_BASE_SECONDS:-5}
+      - NOTIFICATION_RETRY_MAX_SECONDS=${NOTIFICATION_RETRY_MAX_SECONDS:-900}
+      - DEPLOYMENT_PROFILE=${DEPLOYMENT_PROFILE:-single-node}
+      - TELEGRAM_API_BASE_URL=${TELEGRAM_API_BASE_URL:-https://api.telegram.org}
+      - TWILIO_API_BASE_URL=${TWILIO_API_BASE_URL:-https://api.twilio.com}
+    volumes:
+      - notification-gateway-db:/app/data
+    networks:
+      - trading_network
+    depends_on:
+      notification-gateway:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "delivery_worker_healthcheck.py"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
 
   # SERVICE D: Frontend (React + Nginx reverse proxy)
   frontend:

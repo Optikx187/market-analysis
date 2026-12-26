@@ -411,7 +411,7 @@ def _internal_headers() -> dict[str, str]:
         == "development-disabled"
         and not settings.QUANT_ENGINE_INTERNAL_TOKEN.strip()
     ):
-        return headers
+        return {"X-Service-Identity": "quant-engine", **headers}
     return {
         **service_headers(
             "quant-engine",
@@ -824,16 +824,106 @@ async def _require_eligible_data(ticker: str, interval: str = "1d") -> DataQuali
     return quality
 
 
-async def _send_notification(signal_data: dict) -> bool:
-    url = f"{settings.NOTIFICATION_GATEWAY_URL}/api/notify"
+async def _enqueue_notification_event(event: dict[str, object]) -> bool:
+    url = f"{settings.NOTIFICATION_GATEWAY_URL}/internal/notify/outbox"
     try:
         async with httpx.AsyncClient(headers=_internal_headers()) as client:
-            resp = await client.post(url, json=signal_data, timeout=15)
+            resp = await client.post(
+                url,
+                json={"event": event},
+                timeout=5,
+            )
             resp.raise_for_status()
-        return True
-    except Exception as e:
-        logger.error(f"Failed to send notification: {e}")
+        return resp.json().get("routing_outcome") == "route"
+    except Exception as error:
+        logger.error(
+            "Failed to persist notification event: %s",
+            type(error).__name__,
+        )
         return False
+
+
+async def _send_notification(signal_data: dict) -> bool:
+    now = datetime.now(timezone.utc)
+    tenant_id = str(
+        signal_data.get("_tenant_id") or settings.RESEARCH_TENANT_ID
+    )
+    user_key = str(
+        signal_data.get("_user_key") or settings.RESEARCH_USER_KEY
+    )
+    source_event_id = str(
+        signal_data.get("_source_event_id") or uuid.uuid4()
+    )
+    ticker = str(signal_data["ticker"]).upper()
+    direction = str(signal_data.get("direction") or "NONE").upper()
+    message = (
+        f"{ticker} {direction} signal at "
+        f"${float(signal_data.get('trigger_price', 0)):,.2f}. "
+        "Review the evidence and risk controls before taking action."
+    )
+    envelope = {
+        "event_id": source_event_id,
+        "event_type": "analysis.recommendation.generated",
+        "schema_version": "1.0.0",
+        "producer": {"service": "quant-engine", "version": "1.0.0"},
+        "tenant_id": tenant_id,
+        "audience": {
+            "tenant_id": tenant_id,
+            "user_keys": [user_key],
+            "route_keys": ["analysis:current-signal-analysis"],
+        },
+        "severity": (
+            "warning" if direction in {"BUY", "SELL"} else "info"
+        ),
+        "occurred_at": now.isoformat(),
+        "expires_at": (now + timedelta(hours=24)).isoformat(),
+        "deduplication_key": f"signal:{ticker}:{direction}",
+        "subject": {
+            "subject_type": "instrument",
+            "subject_id": ticker,
+            "symbol": ticker,
+        },
+        "deep_links": [],
+        "summary": {
+            "title": f"{ticker} {direction} market signal",
+            "body": message,
+            "disclaimer": (
+                "Research output only; not financial advice or an order."
+            ),
+        },
+        "payload": {
+            "kind": "recommendation",
+            "schema_version": "1.0.0",
+            "data": {
+                "module_key": "current-signal-analysis",
+                "module_version": "1.0.0",
+                "ticker": ticker,
+                "asset_type": str(
+                    signal_data.get("asset_type") or "stock"
+                ),
+                "horizon": "intraday",
+                "recommendation": {
+                    key: value
+                    for key, value in signal_data.items()
+                    if not key.startswith("_")
+                },
+                "evidence": [],
+                "lineage": {
+                    "source": "durable-scanner",
+                    "run_id": signal_data.get("_run_id"),
+                },
+            },
+        },
+        "metadata": {
+            "correlation_id": signal_data.get("_run_id"),
+            "causation_id": None,
+            "trace_id": None,
+            "tags": {"source": "scanner"},
+            "redacted_fields": [],
+        },
+        "research_only": True,
+    }
+    return await _enqueue_notification_event(envelope)
 
 
 async def _process_signal_via_portfolio(signal_data: dict) -> Optional[dict]:
@@ -1204,6 +1294,31 @@ async def _run_scan(
                     "market_regime": market_regime,
                     "timeframe_agreement": timeframe_agreement,
                     "paper_trade_executed": False,
+                    "asset_type": str(asset_type),
+                    "_tenant_id": (
+                        scanner_store.tenant_id
+                        if scanner_store is not None
+                        else settings.RESEARCH_TENANT_ID
+                    ),
+                    "_user_key": (
+                        scanner_store.user_key
+                        if scanner_store is not None
+                        else settings.RESEARCH_USER_KEY
+                    ),
+                    "_run_id": run_id,
+                    "_source_event_id": str(
+                        uuid.uuid5(
+                            uuid.NAMESPACE_URL,
+                            ":".join(
+                                (
+                                    "market-analysis",
+                                    str(run_id or uuid.uuid4()),
+                                    str(opportunity.get("id", ticker)),
+                                    notification_key,
+                                )
+                            ),
+                        )
+                    ),
                 }
                 if not deduplicated:
                     sent = await _timed_service_call(
@@ -1598,6 +1713,11 @@ async def run_analysis_module(
         result,
         started_at=started_at,
         completed_at=completed_at,
+    )
+    persisted["notification_outbox_queued"] = (
+        await _enqueue_notification_event(
+            persisted["normalized_event"]
+        )
     )
     return persisted
 

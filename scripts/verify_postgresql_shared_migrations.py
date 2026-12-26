@@ -225,6 +225,30 @@ def main() -> int:
                     *validation_commands[service],
                 )
             )
+        delivery_verification = (
+            ROOT / "scripts" / "verify_notification_delivery_postgresql.py"
+        )
+        run(
+            [
+                "docker",
+                "run",
+                "--rm",
+                "--network",
+                f"container:{CONTAINER_NAME}",
+                "--env",
+                "NOTIFICATION_DATABASE_URL="
+                + service_environments["notifications"][
+                    "NOTIFICATION_DATABASE_URL"
+                ],
+                "--env",
+                "NOTIFICATION_STORAGE_BACKEND=postgresql",
+                "--volume",
+                f"{delivery_verification}:/verification.py:ro",
+                IMAGES["notifications"],
+                "python",
+                "/verification.py",
+            ]
+        )
         revisions = run(
             [
                 "docker",
@@ -249,7 +273,7 @@ def main() -> int:
         ).stdout.strip().splitlines()
         expected = [
             "data=0005_data",
-            "notifications=0002_notification_routing",
+            "notifications=0003_notification_delivery",
             "portfolio=0003_portfolio",
             "research=0007_research",
         ]
@@ -260,8 +284,8 @@ def main() -> int:
         print(
             "Shared PostgreSQL migration verification passed: independent "
             "data, research, portfolio, and notification revision tables "
-            "are current and "
-            "repeatable."
+            "are current and repeatable; notification claims and expired "
+            "lease takeover are safe."
         )
         return 0
     except (OSError, SharedMigrationVerificationError) as error:

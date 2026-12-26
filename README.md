@@ -230,8 +230,9 @@ This profile runs two private `quant-scanner-worker` replicas by default. The
 API never starts a scheduler loop; workers atomically claim durable runs with
 expiring leases, so only one replica owns a run and another can recover it
 after a worker stops. Set `QUANT_WORKER_REPLICAS` to change the worker count.
-Use PostgreSQL before multi-host deployment. Durable notification outboxes and
-broker transport remain separate roadmap work.
+Use PostgreSQL before multi-host deployment. Notification delivery workers
+also use durable database leases; set `NOTIFICATION_WORKER_REPLICAS` for their
+replica count.
 
 Worker health and capacity are available from
 `GET /api/scanner/observability`: queue depth/age, leases, dead jobs,
@@ -240,6 +241,9 @@ and heartbeat freshness. Default lag/error thresholds are configurable through
 the `SCANNER_*` settings documented in `.env.example`. See
 [`docs/operations/scanner-worker-capacity.md`](docs/operations/scanner-worker-capacity.md)
 for the deterministic two-worker failover and 250-ticker baseline.
+See
+[`docs/operations/notification-delivery-worker.md`](docs/operations/notification-delivery-worker.md)
+for notification retry, receipt, dead-letter, replay, and recovery operations.
 
 ### Profile rollback
 
@@ -1151,9 +1155,12 @@ Check channel status and gateway logs:
 ```bash
 curl http://localhost:3000/api/notify/channels
 docker compose logs notification-gateway
+docker compose logs notification-delivery-worker
 ```
 
-Verify credentials, provider network access, and channel enablement.
+Verify credentials, provider network access, channel enablement, worker
+health, and migration `0003_notification_delivery`. The Settings delivery
+operations panel shows retries, provider receipts, dead letters, and replay.
 
 ### Port conflict
 

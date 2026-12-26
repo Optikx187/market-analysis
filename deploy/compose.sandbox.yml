@@ -55,6 +55,16 @@ services:
     volumes:
       - sandbox-notification-gateway-db:/app/data
 
+  notification-delivery-worker:
+    environment:
+      DEPLOYMENT_PROFILE: sandbox
+      AUTH_ENABLED: ${SANDBOX_AUTH_ENABLED:-true}
+      NOTIFICATION_MODE: fake
+      TELEGRAM_API_BASE_URL: https://telegram.invalid
+      TWILIO_API_BASE_URL: https://twilio.invalid
+    volumes:
+      - sandbox-notification-gateway-db:/app/data
+
 volumes:
   sandbox-data-ingestion-db:
   sandbox-quant-engine-db:

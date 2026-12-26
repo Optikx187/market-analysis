@@ -192,7 +192,7 @@ class RoutingConfigurationResponse(BaseModel):
 
 
 class RoutingPreviewEvent(BaseModel):
-    event_type: str = Field(min_length=1, max_length=120)
+    event_type: str = Field(min_length=1, max_length=160)
     analysis_module: str | None = Field(default=None, max_length=120)
     severity: str = Field(default="info", min_length=1, max_length=30)
     ticker: str | None = Field(default=None, max_length=30)
@@ -591,11 +591,10 @@ def _deduplication_key(event: RoutingPreviewEvent) -> str:
     return f"notification:{event.event_type.strip().lower()}:{digest}"
 
 
-@router.post("/preview", response_model=RoutingPreviewResponse)
-async def preview_routing(
+async def evaluate_routing(
     event: RoutingPreviewEvent,
-    audience: Audience = Depends(_read_audience),
-    db: AsyncSession = Depends(get_db),
+    audience: Audience,
+    db: AsyncSession,
 ):
     policy_row = await db.get(NotificationRoutingPolicy, audience.tenant_id)
     policy = await _serialize_policy(db, audience, policy_row)
@@ -739,3 +738,12 @@ async def preview_routing(
         deduplication_key=_deduplication_key(event),
         reason=reason,
     )
+
+
+@router.post("/preview", response_model=RoutingPreviewResponse)
+async def preview_routing(
+    event: RoutingPreviewEvent,
+    audience: Audience = Depends(_read_audience),
+    db: AsyncSession = Depends(get_db),
+):
+    return await evaluate_routing(event, audience, db)

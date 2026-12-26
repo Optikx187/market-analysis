@@ -32,12 +32,25 @@ class Settings(BaseSettings):
     NOTIFY_EMAIL_ENABLED: bool = True
     NOTIFY_SMS_ENABLED: bool = True
     DEPLOYMENT_PROFILE: str = "single-node"
-    PUBLIC_BASE_URL: str = "http://localhost:3000"
+    PUBLIC_BASE_URL: str = ""
+    FRONTEND_PORT: int = Field(default=3000, ge=1, le=65_535)
     ALLOWED_ORIGINS: str = "http://localhost:3000,http://127.0.0.1:3000"
     NOTIFICATION_MODE: str = "live"
     EVENT_QUARANTINE_PATH: str = ""
     TELEGRAM_API_BASE_URL: str = "https://api.telegram.org"
     TWILIO_API_BASE_URL: str = "https://api.twilio.com"
+    NOTIFICATION_WORKER_POLL_SECONDS: float = 2.0
+    NOTIFICATION_DELIVERY_LEASE_SECONDS: int = 120
+    NOTIFICATION_DELIVERY_MAX_ATTEMPTS: int = 5
+    NOTIFICATION_RETRY_BASE_SECONDS: int = 5
+    NOTIFICATION_RETRY_MAX_SECONDS: int = 900
+
+    @property
+    def public_base_url(self) -> str:
+        configured = self.PUBLIC_BASE_URL.strip()
+        if configured:
+            return configured.rstrip("/")
+        return f"http://localhost:{self.FRONTEND_PORT}"
 
     @property
     def allowed_origins(self) -> list[str]:
@@ -103,6 +116,30 @@ class Settings(BaseSettings):
         ):
             raise ValueError(
                 "postgresql notification storage requires a PostgreSQL URL"
+            )
+        if self.NOTIFICATION_WORKER_POLL_SECONDS <= 0:
+            raise ValueError(
+                "NOTIFICATION_WORKER_POLL_SECONDS must be greater than zero"
+            )
+        if self.NOTIFICATION_DELIVERY_LEASE_SECONDS < 3:
+            raise ValueError(
+                "NOTIFICATION_DELIVERY_LEASE_SECONDS must be at least 3"
+            )
+        if self.NOTIFICATION_DELIVERY_MAX_ATTEMPTS < 1:
+            raise ValueError(
+                "NOTIFICATION_DELIVERY_MAX_ATTEMPTS must be at least 1"
+            )
+        if self.NOTIFICATION_RETRY_BASE_SECONDS < 0:
+            raise ValueError(
+                "NOTIFICATION_RETRY_BASE_SECONDS must not be negative"
+            )
+        if (
+            self.NOTIFICATION_RETRY_MAX_SECONDS
+            < self.NOTIFICATION_RETRY_BASE_SECONDS
+        ):
+            raise ValueError(
+                "NOTIFICATION_RETRY_MAX_SECONDS must be greater than or "
+                "equal to NOTIFICATION_RETRY_BASE_SECONDS"
             )
         return self
 

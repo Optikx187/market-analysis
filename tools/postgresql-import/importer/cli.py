@@ -17,7 +17,7 @@ EXPECTED_REVISIONS = {
     "market": "0005_data",
     "research": "0007_research",
     "portfolio": "0003_portfolio",
-    "notifications": "0002_notification_routing",
+    "notifications": "0003_notification_delivery",
 }
 
 DOMAIN_TABLES = {
@@ -63,6 +63,9 @@ DOMAIN_TABLES = {
         "routing_rules",
         "routing_rule_destinations",
         "routing_default_destinations",
+        "outbox_events",
+        "deliveries",
+        "delivery_attempts",
     ),
 }
 

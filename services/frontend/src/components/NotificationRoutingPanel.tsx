@@ -87,7 +87,7 @@ export default function NotificationRoutingPanel({
   const [ruleCooldown, setRuleCooldown] = useState("");
   const [ruleDeduplication, setRuleDeduplication] = useState("");
   const [previewEvent, setPreviewEvent] = useState({
-    event_type: "analysis.recommendation.v1",
+    event_type: "analysis.recommendation.generated",
     analysis_module: "current-signal-analysis",
     severity: "info",
     ticker: "",

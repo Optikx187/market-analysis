@@ -829,6 +829,80 @@ export const previewNotificationRouting = (
     .post<NotificationRoutingPreview>("/notify/routes/preview", event)
     .then((response) => response.data);
 
+export type NotificationDeliveryStatus =
+  | "queued"
+  | "retry_scheduled"
+  | "running"
+  | "succeeded"
+  | "dead_letter";
+
+export interface NotificationDeliveryAttempt {
+  attempt_number: number;
+  worker_id: string;
+  outcome: string;
+  provider_message_id: string | null;
+  provider_response: Record<string, unknown>;
+  error_code: string | null;
+  error_message: string | null;
+  retry_after_seconds: number | null;
+  started_at: string;
+  completed_at: string;
+}
+
+export interface NotificationDelivery {
+  id: string;
+  outbox_event_id: string;
+  source_event_id: string;
+  event_type: string;
+  destination_id: string;
+  destination_name: string;
+  provider: string;
+  status: NotificationDeliveryStatus;
+  attempt_count: number;
+  max_attempts: number;
+  available_at: string;
+  lease_owner: string | null;
+  lease_expires_at: string | null;
+  provider_message_id: string | null;
+  provider_response: Record<string, unknown>;
+  last_error_code: string | null;
+  last_error_message: string | null;
+  replay_count: number;
+  created_at: string;
+  updated_at: string;
+  attempts: NotificationDeliveryAttempt[];
+}
+
+export interface NotificationDeliveryOperations {
+  counts: Partial<Record<NotificationDeliveryStatus, number>>;
+  deliveries: NotificationDelivery[];
+  has_more: boolean;
+  next_cursor: string | null;
+}
+
+export const fetchNotificationDeliveries = (
+  status?: NotificationDeliveryStatus,
+  cursor?: string,
+) =>
+  api
+    .get<NotificationDeliveryOperations>("/notify/deliveries", {
+      params: {
+        ...(status ? { status } : {}),
+        ...(cursor ? { cursor } : {}),
+      },
+    })
+    .then((response) => response.data);
+
+export const fetchNotificationDelivery = (deliveryId: string) =>
+  api
+    .get<NotificationDelivery>(`/notify/deliveries/${deliveryId}`)
+    .then((response) => response.data);
+
+export const replayNotificationDelivery = (deliveryId: string) =>
+  api
+    .post<NotificationDelivery>(`/notify/deliveries/${deliveryId}/replay`)
+    .then((response) => response.data);
+
 // Manual trade logging
 export interface ManualTradeInput {
   ticker: string;

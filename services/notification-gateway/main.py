@@ -15,6 +15,7 @@ import httpx
 from config import Settings, settings
 from credentials import get_provider_credentials
 from destinations import router as destination_router
+from delivery import router as delivery_router
 from event_contracts import EventContractConsumer, EventQuarantine
 from fastapi import FastAPI, HTTPException
 from fastapi.exceptions import RequestValidationError
@@ -130,6 +131,7 @@ app.add_middleware(
 )
 app.include_router(destination_router)
 app.include_router(routing_router)
+app.include_router(delivery_router)
 
 
 @app.exception_handler(RequestValidationError)
