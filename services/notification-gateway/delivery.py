@@ -19,7 +19,7 @@ from models import (
 )
 from pydantic import BaseModel, Field
 from routing import RoutingPreviewEvent, evaluate_routing
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -83,6 +83,7 @@ class DeliveryOperationsResponse(BaseModel):
     counts: dict[str, int]
     deliveries: list[DeliveryResponse]
     has_more: bool
+    next_cursor: uuid.UUID | None
 
 
 def _internal_audience(request: Request, event: dict[str, Any]) -> Audience:
@@ -491,19 +492,31 @@ async def list_deliveries(
     ]
     | None = None,
     limit: int = Query(default=100, ge=1, le=500),
-    offset: int = Query(default=0, ge=0),
+    cursor: uuid.UUID | None = None,
     audience: Audience = Depends(_read_audience),
     db: AsyncSession = Depends(get_db),
 ):
-    statement = (
-        select(NotificationDelivery)
-        .where(NotificationDelivery.tenant_id == audience.tenant_id)
-        .order_by(NotificationDelivery.created_at.desc())
-        .offset(offset)
-        .limit(limit + 1)
+    statement = select(NotificationDelivery).where(
+        NotificationDelivery.tenant_id == audience.tenant_id
     )
     if status is not None:
         statement = statement.where(NotificationDelivery.status == status)
+    if cursor is not None:
+        cursor_row = await _owned_delivery(db, cursor, audience)
+        statement = statement.where(
+            or_(
+                NotificationDelivery.created_at < cursor_row.created_at,
+                and_(
+                    NotificationDelivery.created_at
+                    == cursor_row.created_at,
+                    NotificationDelivery.id < cursor_row.id,
+                ),
+            )
+        )
+    statement = statement.order_by(
+        NotificationDelivery.created_at.desc(),
+        NotificationDelivery.id.desc(),
+    ).limit(limit + 1)
     rows = list((await db.scalars(statement)).all())
     has_more = len(rows) > limit
     rows = rows[:limit]
@@ -521,6 +534,7 @@ async def list_deliveries(
             for row in rows
         ],
         has_more=has_more,
+        next_cursor=rows[-1].id if has_more and rows else None,
     )
 
 

@@ -877,17 +877,18 @@ export interface NotificationDeliveryOperations {
   counts: Partial<Record<NotificationDeliveryStatus, number>>;
   deliveries: NotificationDelivery[];
   has_more: boolean;
+  next_cursor: string | null;
 }
 
 export const fetchNotificationDeliveries = (
   status?: NotificationDeliveryStatus,
-  offset = 0,
+  cursor?: string,
 ) =>
   api
     .get<NotificationDeliveryOperations>("/notify/deliveries", {
       params: {
         ...(status ? { status } : {}),
-        offset,
+        ...(cursor ? { cursor } : {}),
       },
     })
     .then((response) => response.data);

@@ -41,6 +41,7 @@ export default function NotificationDeliveryPanel({
   >({});
   const [selected, setSelected] = useState<NotificationDelivery | null>(null);
   const [hasMore, setHasMore] = useState(false);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [pendingId, setPendingId] = useState<string | null>(null);
   const [message, setMessage] = useState<{
@@ -53,13 +54,14 @@ export default function NotificationDeliveryPanel({
     try {
       const result = await fetchNotificationDeliveries(
         selectedStatus || undefined,
-        append ? deliveries.length : 0,
+        append ? nextCursor ?? undefined : undefined,
       );
       setDeliveries((current) =>
         append ? [...current, ...result.deliveries] : result.deliveries,
       );
       setCounts(result.counts);
       setHasMore(result.has_more);
+      setNextCursor(result.next_cursor);
     } catch (error) {
       setMessage({
         type: "error",

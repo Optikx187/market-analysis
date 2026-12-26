@@ -320,7 +320,7 @@ def test_dead_letter_is_visible_authorized_and_replayable(
 def test_dead_letter_history_is_paginated(
     delivery_client,
 ):
-    client, _session_factory = delivery_client
+    client, session_factory = delivery_client
     destination_ids = [
         _destination(client, "Dead letter newest"),
         _destination(client, "Dead letter oldest"),
@@ -351,13 +351,31 @@ def test_dead_letter_history_is_paginated(
         "/api/notify/deliveries",
         params={"status": "dead_letter", "limit": 1},
     ).json()
+
+    async def move_first_delivery_out_of_filter():
+        async with session_factory() as session:
+            row = await session.get(
+                NotificationDelivery,
+                uuid.UUID(first["deliveries"][0]["id"]),
+            )
+            assert row is not None
+            row.status = "succeeded"
+            await session.commit()
+
+    asyncio.run(move_first_delivery_out_of_filter())
     second = client.get(
         "/api/notify/deliveries",
-        params={"status": "dead_letter", "limit": 1, "offset": 1},
+        params={
+            "status": "dead_letter",
+            "limit": 1,
+            "cursor": first["next_cursor"],
+        },
     ).json()
 
     assert first["has_more"] is True
+    assert first["next_cursor"] is not None
     assert second["has_more"] is False
+    assert second["next_cursor"] is None
     assert first["deliveries"][0]["id"] != second["deliveries"][0]["id"]
 
 
@@ -642,6 +660,7 @@ def test_delivery_operations_are_tenant_scoped(delivery_client):
         "counts": {},
         "deliveries": [],
         "has_more": False,
+        "next_cursor": None,
     }
     assert detail.status_code == 404
     assert replay.status_code == 404
