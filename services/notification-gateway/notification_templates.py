@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from typing import Any
 from urllib.parse import urljoin, urlparse
 
@@ -254,6 +255,35 @@ def _evidence_text(
     )
 
 
+def _lineage_data_time(lineage: dict[str, Any]) -> str:
+    direct = _first_text(
+        lineage.get("data_as_of"),
+        lineage.get("source_time"),
+        limit=80,
+    )
+    if direct:
+        return direct
+    latest: tuple[datetime, str] | None = None
+    for item in _sequence(lineage.get("frames")):
+        raw_value = _text(
+            _mapping(item).get("last_observed_at"),
+            limit=80,
+        )
+        if not raw_value:
+            continue
+        try:
+            parsed = datetime.fromisoformat(
+                raw_value.replace("Z", "+00:00")
+            )
+            if parsed.tzinfo is None:
+                parsed = parsed.replace(tzinfo=timezone.utc)
+        except ValueError:
+            continue
+        if latest is None or parsed > latest[0]:
+            latest = (parsed, raw_value)
+    return latest[1] if latest is not None else ""
+
+
 def _fit_message(
     lines: list[str],
     disclaimer: str,
@@ -340,13 +370,13 @@ def _render_recommendation(
     )
     lineage = _mapping(data.get("lineage"))
     data_time = _first_text(
-        lineage.get("data_as_of"),
-        lineage.get("source_time"),
+        _lineage_data_time(lineage),
         event.get("occurred_at"),
         limit=80,
     )
     source = _first_text(
         lineage.get("source"),
+        lineage.get("source_service"),
         lineage.get("provider"),
         lineage.get("data_source"),
         limit=100,

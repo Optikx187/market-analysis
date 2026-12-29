@@ -132,6 +132,31 @@ def test_scanner_template_prefers_operator_edited_stop() -> None:
     assert "Max planned loss $125.00" in rendered.message
 
 
+def test_template_uses_latest_observed_data_time() -> None:
+    event = copy.deepcopy(_fixture()["event"])
+    event["payload"]["data"]["lineage"] = {
+        "source_service": "data-ingestion",
+        "frames": [
+            {
+                "interval": "1d",
+                "last_observed_at": "2026-01-14T21:00:00+00:00",
+            },
+            {
+                "interval": "1h",
+                "last_observed_at": "2026-01-15T15:00:00+00:00",
+            },
+        ],
+    }
+
+    rendered = render_notification(provider="email", event=event)
+
+    assert (
+        "Data: 2026-01-15T15:00:00+00:00 · data-ingestion"
+        in rendered.message
+    )
+    assert "Data: 2026-01-15T16:00:00Z" not in rendered.message
+
+
 def test_stored_v1_event_without_rich_record_remains_renderable(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
