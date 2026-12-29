@@ -25,6 +25,20 @@ attempt history, and dead-letter replay controls. Users with
 The worker container health check validates the expected migration revision
 and database connectivity. The process exits if startup validation fails.
 
+## Recommendation templates
+
+The worker renders stored `analysis.recommendation.generated` events with
+provider-safe `recommendation.v1` templates. Discord, Telegram, Slack, email,
+and SMS have explicit character limits. The renderer only includes allowlisted
+analysis fields, normalizes control characters, preserves the research
+disclaimer, and expands relative dashboard links from `PUBLIC_BASE_URL`.
+
+The Settings delivery detail shows the exact provider preview without sending
+it. Delivery attempt metadata records the template version and whether the
+provider limit shortened the message. Older `1.0.0` event envelopes without a
+rich recommendation record remain renderable from their summary and signal
+fields.
+
 ## Retry and recovery
 
 Retryable network, timeout, HTTP 429, HTTP 5xx, and SMTP transport failures use
@@ -58,3 +72,5 @@ letters are operational evidence.
 
 Never remove volumes during rollback. Never use live provider credentials in
 the sandbox profile; it forces deterministic fake delivery adapters.
+Rolling back to the prior image restores the generic summary renderer; stored
+event envelopes and delivery history require no data rollback.

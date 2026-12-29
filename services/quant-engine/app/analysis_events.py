@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from app.analysis_modules import (
     AnalysisEvidence,
     NormalizedAnalysisEvent,
+    RecommendationDraft,
 )
 
 EVENT_SCHEMA_VERSION = "1.0.0"
@@ -77,6 +78,7 @@ class RecommendationEventData(BaseModel):
     asset_type: Literal["stock", "crypto"]
     horizon: str
     recommendation: dict[str, object]
+    rendering_context: RecommendationDraft | None = None
     evidence: list[dict[str, object]]
     lineage: dict[str, object]
 
@@ -202,6 +204,7 @@ def build_recommendation_event(
     event: NormalizedAnalysisEvent,
     evidence: list[AnalysisEvidence],
     lineage: dict[str, object],
+    recommendation: RecommendationDraft | None = None,
 ) -> RecommendationEventEnvelope:
     normalized_tenant_id = _normalized_tenant_id(tenant_id)
     payload = RecommendationEventPayload(
@@ -212,6 +215,7 @@ def build_recommendation_event(
             asset_type=event.asset_type,
             horizon=event.horizon,
             recommendation=event.recommendation,
+            rendering_context=recommendation,
             evidence=[
                 item.model_dump(mode="json")
                 for item in evidence
@@ -219,7 +223,13 @@ def build_recommendation_event(
             lineage=lineage,
         )
     )
-    payload_dict = payload.model_dump(mode="json")
+    deduplication_payload = payload.model_dump(mode="json")
+    rendering_context = deduplication_payload["data"].get(
+        "rendering_context"
+    )
+    if isinstance(rendering_context, dict):
+        rendering_context.pop("generated_at", None)
+        rendering_context.pop("expires_at", None)
     severity = (
         "notice"
         if isinstance(event.recommendation.get("signal"), dict)
@@ -246,7 +256,7 @@ def build_recommendation_event(
             tenant_id=normalized_tenant_id,
             subject_type="instrument",
             subject_id=event.ticker,
-            payload=payload_dict,
+            payload=deduplication_payload,
         ),
         subject=EventSubject(
             subject_type="instrument",

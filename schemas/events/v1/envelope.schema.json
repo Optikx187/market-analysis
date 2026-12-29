@@ -336,6 +336,9 @@
         "recommendation": {
           "type": "object"
         },
+        "rendering_context": {
+          "$ref": "#/definitions/recommendationRenderingContext"
+        },
         "evidence": {
           "type": "array",
           "items": {
@@ -344,6 +347,170 @@
         },
         "lineage": {
           "type": "object"
+        }
+      }
+    },
+    "recommendationRenderingContext": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "strategy_version",
+        "action",
+        "generated_at",
+        "expires_at",
+        "entry_zone",
+        "stop_loss",
+        "targets",
+        "time_stop",
+        "invalidation",
+        "calibrated_evidence",
+        "regime",
+        "portfolio_impact",
+        "rationale",
+        "delivery_state",
+        "assumptions"
+      ],
+      "properties": {
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "strategy_version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "action": {
+          "enum": [
+            "BUY",
+            "SELL",
+            "HOLD",
+            "WATCH"
+          ]
+        },
+        "generated_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "expires_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "entry_zone": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": false,
+          "required": [
+            "low",
+            "high"
+          ],
+          "properties": {
+            "low": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "high": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            }
+          }
+        },
+        "stop_loss": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "exclusiveMinimum": 0
+        },
+        "targets": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "price",
+              "label"
+            ],
+            "properties": {
+              "price": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 160
+              }
+            }
+          }
+        },
+        "time_stop": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "invalidation": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "calibrated_evidence": {
+          "type": "object"
+        },
+        "regime": {
+          "type": "object"
+        },
+        "portfolio_impact": {
+          "type": "object"
+        },
+        "rationale": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "delivery_state": {
+          "const": "not-routed"
+        },
+        "assumptions": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "market_calendar",
+            "holding_period",
+            "estimated_round_trip_cost_bps",
+            "minimum_median_dollar_volume",
+            "liquidity_note"
+          ],
+          "properties": {
+            "market_calendar": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 300
+            },
+            "holding_period": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 300
+            },
+            "estimated_round_trip_cost_bps": {
+              "type": "number",
+              "minimum": 0
+            },
+            "minimum_median_dollar_volume": {
+              "type": "number",
+              "minimum": 0
+            },
+            "liquidity_note": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            }
+          }
         }
       }
     },

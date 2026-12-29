@@ -2,7 +2,12 @@ from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
 from app.analysis_events import build_recommendation_event
-from app.analysis_modules import AnalysisEvidence, NormalizedAnalysisEvent
+from app.analysis_modules import (
+    AnalysisEvidence,
+    NormalizedAnalysisEvent,
+    RecommendationAssumptions,
+    RecommendationDraft,
+)
 
 
 def _analysis_event() -> NormalizedAnalysisEvent:
@@ -111,6 +116,61 @@ def test_analysis_deduplication_ignores_transport_identity() -> None:
 
     assert first.deduplication_key == second.deduplication_key
     assert first.deduplication_key != changed.deduplication_key
+
+
+def test_analysis_deduplication_ignores_render_generation_times() -> None:
+    first_event = _analysis_event()
+    second_event = first_event.model_copy(
+        update={
+            "generated_at": first_event.generated_at + timedelta(minutes=5),
+            "expires_at": first_event.expires_at + timedelta(minutes=5),
+        }
+    )
+
+    def recommendation(event: NormalizedAnalysisEvent) -> RecommendationDraft:
+        return RecommendationDraft(
+            strategy_version="fixture-v1",
+            action="HOLD",
+            generated_at=event.generated_at,
+            expires_at=event.expires_at,
+            entry_zone=None,
+            stop_loss=None,
+            targets=[],
+            time_stop="One day",
+            invalidation="Reassess after a new analysis.",
+            calibrated_evidence={"status": "not-evaluated"},
+            regime={},
+            portfolio_impact={},
+            rationale="No actionable setup.",
+            assumptions=RecommendationAssumptions(
+                market_calendar="XNYS",
+                holding_period="One day",
+                estimated_round_trip_cost_bps=10,
+                minimum_median_dollar_volume=1_000_000,
+                liquidity_note="Use limit orders.",
+            ),
+        )
+
+    common = {
+        "tenant_id": "00000000-0000-7000-8000-000000000001",
+        "user_key": "default",
+        "evidence": [],
+        "lineage": {"source": "deterministic-fixture"},
+    }
+    first = build_recommendation_event(
+        event_id="018f0c8a-7b9d-7cc2-9b34-000000000211",
+        event=first_event,
+        recommendation=recommendation(first_event),
+        **common,
+    )
+    second = build_recommendation_event(
+        event_id="018f0c8a-7b9d-7cc2-9b34-000000000212",
+        event=second_event,
+        recommendation=recommendation(second_event),
+        **common,
+    )
+
+    assert first.deduplication_key == second.deduplication_key
 
 
 def test_new_analysis_module_data_needs_no_provider_fields() -> None:

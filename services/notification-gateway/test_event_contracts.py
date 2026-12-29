@@ -28,13 +28,14 @@ def _consumer(tmp_path: Path) -> EventContractConsumer:
 
 def test_all_contract_fixtures_are_independently_accepted(tmp_path: Path) -> None:
     consumer = _consumer(tmp_path)
+    fixtures = sorted(FIXTURE_DIRECTORY.glob("*.json"))
 
     results = [
         consumer.consume(_fixture(path.name))
-        for path in sorted(FIXTURE_DIRECTORY.glob("*.json"))
+        for path in fixtures
     ]
 
-    assert len(results) == 4
+    assert len(results) == len(fixtures)
     assert all(result.status == "accepted" for result in results)
     assert not consumer.quarantine.records
 

@@ -28,6 +28,7 @@ from models import (
     NotificationDestination,
     NotificationOutboxEvent,
 )
+from notification_templates import render_notification
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
@@ -191,12 +192,18 @@ async def _dispatch(
         )
         return
     try:
+        rendered = render_notification(
+            provider=provider,
+            event=event.event_payload,
+            fallback_subject=event.subject,
+            fallback_message=event.message,
+        )
         result: DeliveryAdapterResult = await adapter(
             provider=provider,
             destination_id=str(destination_id),
             configuration=configuration,
-            subject=event.subject,
-            message=event.message,
+            subject=rendered.subject,
+            message=rendered.message,
             idempotency_key=idempotency_key,
         )
     except DeliveryAdapterError as exc:
@@ -207,7 +214,11 @@ async def _dispatch(
             message=str(exc),
             retryable=exc.retryable,
             retry_after_seconds=exc.retry_after_seconds,
-            provider_response=exc.provider_metadata,
+            provider_response={
+                **exc.provider_metadata,
+                "template_version": rendered.template_version,
+                "template_truncated": rendered.truncated,
+            },
         )
         _log_event(
             "notification_delivery_failed",
@@ -241,7 +252,11 @@ async def _dispatch(
             owner,
             DeliveryResult(
                 provider_message_id=result.provider_message_id,
-                provider_response=result.provider_metadata,
+                provider_response={
+                    **result.provider_metadata,
+                    "template_version": rendered.template_version,
+                    "template_truncated": rendered.truncated,
+                },
             ),
         )
     _log_event(

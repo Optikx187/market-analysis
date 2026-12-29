@@ -226,6 +226,18 @@ def test_outbox_is_idempotent_and_delivers_each_destination_once(
             for row in body["deliveries"]
         }
     ) == 2
+    assert all(
+        row["provider_response"]["template_version"]
+        == "recommendation.v1"
+        for row in body["deliveries"]
+    )
+    preview = client.get(
+        f"/api/notify/deliveries/{body['deliveries'][0]['id']}/preview"
+    )
+    assert preview.status_code == 200
+    assert preview.json()["provider"] == "discord"
+    assert preview.json()["template_version"] == "recommendation.v1"
+    assert "AAPL · HOLD · short-term" in preview.json()["message"]
 
 
 def test_rate_limit_retry_receipt_then_success(delivery_client):
@@ -263,7 +275,9 @@ def test_rate_limit_retry_receipt_then_success(delivery_client):
     ).json()
     assert detail["attempts"][0]["error_code"] == "provider_rate_limited"
     assert detail["attempts"][0]["provider_response"] == {
-        "http_status": 429
+        "http_status": 429,
+        "template_version": "recommendation.v1",
+        "template_truncated": False,
     }
 
     assert asyncio.run(
@@ -672,6 +686,9 @@ def test_delivery_operations_are_tenant_scoped(delivery_client):
         detail = client.get(
             f"/api/notify/deliveries/{owned['id']}"
         )
+        preview = client.get(
+            f"/api/notify/deliveries/{owned['id']}/preview"
+        )
         replay = client.post(
             f"/api/notify/deliveries/{owned['id']}/replay"
         )
@@ -687,4 +704,5 @@ def test_delivery_operations_are_tenant_scoped(delivery_client):
         "next_cursor": None,
     }
     assert detail.status_code == 404
+    assert preview.status_code == 404
     assert replay.status_code == 404

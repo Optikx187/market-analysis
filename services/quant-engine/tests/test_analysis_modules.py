@@ -620,6 +620,21 @@ def test_module_api_persists_valid_result_and_fails_closed_on_stale_data(
         == "1.1.0"
     )
     assert persisted["recommendation_record"]["schema_version"] == "1.0.0"
+    transported_record = persisted["normalized_event"]["payload"]["data"][
+        "rendering_context"
+    ]
+    assert transported_record["action"] == (
+        persisted["recommendation_record"]["action"]
+    )
+    assert transported_record["entry_zone"] == (
+        persisted["recommendation_record"]["entry_zone"]
+    )
+    assert transported_record["invalidation"] == (
+        persisted["recommendation_record"]["invalidation"]
+    )
+    assert transported_record["calibrated_evidence"] == (
+        persisted["recommendation_record"]["calibrated_evidence"]
+    )
     assert (
         registry.get("current-signal-analysis")
         .definition.requirements[0]

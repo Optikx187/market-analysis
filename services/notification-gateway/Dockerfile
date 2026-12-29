@@ -21,6 +21,7 @@ COPY services/notification-gateway/routing.py .
 COPY services/notification-gateway/models.py .
 COPY services/notification-gateway/migration_state.py .
 COPY services/notification-gateway/event_contracts.py .
+COPY services/notification-gateway/notification_templates.py .
 COPY services/notification-gateway/service_auth.py .
 COPY services/notification-gateway/alembic.ini .
 COPY services/notification-gateway/migrations ./migrations
