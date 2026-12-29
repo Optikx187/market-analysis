@@ -60,6 +60,7 @@ services:
       DEPLOYMENT_PROFILE: sandbox
       AUTH_ENABLED: ${SANDBOX_AUTH_ENABLED:-true}
       NOTIFICATION_MODE: fake
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://sandbox.market.test}
       TELEGRAM_API_BASE_URL: https://telegram.invalid
       TWILIO_API_BASE_URL: https://twilio.invalid
     volumes:

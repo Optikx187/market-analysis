@@ -128,6 +128,18 @@ class DeploymentProfileTest(unittest.TestCase):
         self.assertEqual(worker["FRONTEND_PORT"], gateway["FRONTEND_PORT"])
         self.assertEqual(worker["FRONTEND_PORT"], "3313")
 
+    def test_sandbox_worker_uses_gateway_public_url_default(self) -> None:
+        model = self.render(
+            "sandbox",
+            environment={"PUBLIC_BASE_URL": ""},
+        )
+        services = model["services"]
+        gateway = services["notification-gateway"]["environment"]
+        worker = services["notification-delivery-worker"]["environment"]
+
+        self.assertEqual(worker["PUBLIC_BASE_URL"], "http://sandbox.market.test")
+        self.assertEqual(worker["PUBLIC_BASE_URL"], gateway["PUBLIC_BASE_URL"])
+
     def test_sandbox_is_isolated_and_offline_safe(self) -> None:
         model = self.render("sandbox")
         self.assert_edge_only(model)
