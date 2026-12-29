@@ -223,7 +223,13 @@ def build_recommendation_event(
             lineage=lineage,
         )
     )
-    payload_dict = payload.model_dump(mode="json")
+    deduplication_payload = payload.model_dump(mode="json")
+    rendering_context = deduplication_payload["data"].get(
+        "rendering_context"
+    )
+    if isinstance(rendering_context, dict):
+        rendering_context.pop("generated_at", None)
+        rendering_context.pop("expires_at", None)
     severity = (
         "notice"
         if isinstance(event.recommendation.get("signal"), dict)
@@ -250,7 +256,7 @@ def build_recommendation_event(
             tenant_id=normalized_tenant_id,
             subject_type="instrument",
             subject_id=event.ticker,
-            payload=payload_dict,
+            payload=deduplication_payload,
         ),
         subject=EventSubject(
             subject_type="instrument",
