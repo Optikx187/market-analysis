@@ -48,7 +48,8 @@ def _text(value: object, *, limit: int = 600) -> str:
     safe = "".join(
         character
         for character in normalized
-        if character in {"\n", "\t"} or ord(character) >= 32
+        if character in {"\n", "\t"}
+        or unicodedata.category(character) != "Cc"
     )
     lines = [
         _WHITESPACE.sub(" ", line).strip()

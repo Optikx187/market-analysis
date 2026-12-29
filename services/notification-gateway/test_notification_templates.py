@@ -105,12 +105,15 @@ def test_template_allowlist_excludes_internal_and_sensitive_fields() -> None:
 def test_template_normalizes_control_characters() -> None:
     event = copy.deepcopy(_fixture()["event"])
     event["payload"]["data"]["rendering_context"]["rationale"] = (
-        "Review\u0000 this\tsetup.\nDo not rush."
+        "Review\u0000 this\u0007\tsetup.\nDo\u007f not\u0085 rush."
     )
 
     rendered = render_notification(provider="discord", event=event)
 
     assert "\u0000" not in rendered.message
+    assert "\u0007" not in rendered.message
+    assert "\u007f" not in rendered.message
+    assert "\u0085" not in rendered.message
     assert "Why: Review this setup. Do not rush." in rendered.message
 
 
