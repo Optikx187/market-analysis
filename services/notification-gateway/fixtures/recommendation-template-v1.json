@@ -146,13 +146,13 @@
     "detailed": {
       "template_version": "recommendation.v1",
       "subject": "[Market Analysis] AAPL · BUY · swing",
-      "message": "AAPL · BUY · swing\nWhy: Momentum and trend evidence support a bounded-risk setup.\nPlan: Entry $198.00–$202.00 · Stop $190.00 · Targets $220.00, $230.00 · Max planned loss $250.00\nData: 2026-01-15T15:59:00Z · market-data-v2\nContext: Regime classification bull trend, score 0.78 · Timeframes status aligned, score 0.8\nEvidence: Walk-forward evidence is positive across 180 observations.; Out-of-sample Sharpe remained positive.\nRisks / invalidation: Invalidate below $190 or when the record expires.; Use limit orders and reassess if liquidity deteriorates.\nOpen analysis: https://market.example/analysis/runs/018f0c8a-7b9d-7cc2-9b34-000000001100\nResearch output only; not financial advice or an order.",
+      "message": "AAPL · BUY · swing\nWhy: Momentum and trend evidence support a bounded-risk setup.\nPlan: Entry $198.00–$202.00 · Stop $190.00 · Targets $220.00, $230.00 · Max planned loss $250.00\nValid until: 2026-01-16T16:00:00Z\nData: 2026-01-15T15:59:00Z · market-data-v2\nContext: Regime classification bull trend, score 0.78 · Timeframes status aligned, score 0.8\nEvidence: Walk-forward evidence is positive across 180 observations.; Out-of-sample Sharpe remained positive.\nRisks / invalidation: Invalidate below $190 or when the record expires.; Use limit orders and reassess if liquidity deteriorates.\nOpen analysis: https://market.example/analysis/runs/018f0c8a-7b9d-7cc2-9b34-000000001100\nResearch output only; not financial advice or an order.",
       "truncated": false
     },
     "sms": {
       "template_version": "recommendation.v1",
       "subject": "[Market Analysis] AAPL · BUY · swing",
-      "message": "AAPL · BUY · swing\nEntry $198.00–$202.00\nStop $190.00\nTargets $220.00, $230.00\nMax loss $250.00\nInvalidation: Invalidate below $190 or when the record expires.\nWhy: Momentum and trend evidence support a bounded-risk setup.\nOpen analysis: https://market.example/analysis/runs/018f0c8a-7b9d-7cc2-9b34-000000001100\nResearch output only; not financial advice or an order.",
+      "message": "AAPL · BUY · swing\nEntry $198.00–$202.00\nStop $190.00\nTargets $220.00, $230.00\nMax loss $250.00\nExpires 2026-01-16T16:00:00Z\nInvalidation: Invalidate below $190 or when the record expires.\nWhy: Momentum and trend evidence support a bounded-risk setup.\nOpen analysis: https://market.example/analysis/runs/018f0c8a-7b9d-7cc2-9b34-000000001100\nResearch output only; not financial advice or an order.",
       "truncated": false
     }
   }

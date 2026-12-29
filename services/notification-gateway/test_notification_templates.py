@@ -172,6 +172,15 @@ def test_watch_template_does_not_restore_rejected_trigger_entry() -> None:
     assert "Entry " not in rendered.message
 
 
+def test_template_includes_expiration_deadline() -> None:
+    rendered = render_notification(
+        provider="discord",
+        event=_fixture()["event"],
+    )
+
+    assert "Valid until: 2026-01-16T16:00:00Z" in rendered.message
+
+
 def test_stored_v1_event_without_rich_record_remains_renderable(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

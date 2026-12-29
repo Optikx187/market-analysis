@@ -374,6 +374,11 @@ def _render_recommendation(
         record,
         recommendation,
     )
+    expires_at = _first_text(
+        record.get("expires_at"),
+        event.get("expires_at"),
+        limit=80,
+    )
     lineage = _mapping(data.get("lineage"))
     data_time = _first_text(
         _lineage_data_time(lineage),
@@ -421,6 +426,8 @@ def _render_recommendation(
             lines.append(f"Targets {targets}")
         if maximum_loss:
             lines.append(f"Max loss {maximum_loss}")
+        if expires_at:
+            lines.append(f"Expires {expires_at}")
         if invalidation:
             lines.append(f"Invalidation: {invalidation}")
         if reason:
@@ -442,6 +449,8 @@ def _render_recommendation(
         )
         if plan:
             lines.append(f"Plan: {plan}")
+        if expires_at:
+            lines.append(f"Valid until: {expires_at}")
         if data_time or source:
             lines.append(
                 "Data: "
