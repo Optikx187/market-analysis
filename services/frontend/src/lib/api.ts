@@ -880,6 +880,15 @@ export interface NotificationDeliveryOperations {
   next_cursor: string | null;
 }
 
+export interface NotificationDeliveryPreview {
+  provider: string;
+  template_version: string;
+  subject: string;
+  message: string;
+  truncated: boolean;
+  character_count: number;
+}
+
 export const fetchNotificationDeliveries = (
   status?: NotificationDeliveryStatus,
   cursor?: string,
@@ -896,6 +905,13 @@ export const fetchNotificationDeliveries = (
 export const fetchNotificationDelivery = (deliveryId: string) =>
   api
     .get<NotificationDelivery>(`/notify/deliveries/${deliveryId}`)
+    .then((response) => response.data);
+
+export const fetchNotificationDeliveryPreview = (deliveryId: string) =>
+  api
+    .get<NotificationDeliveryPreview>(
+      `/notify/deliveries/${deliveryId}/preview`,
+    )
     .then((response) => response.data);
 
 export const replayNotificationDelivery = (deliveryId: string) =>

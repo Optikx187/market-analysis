@@ -17,6 +17,7 @@ from models import (
     NotificationDeliveryAttempt,
     NotificationOutboxEvent,
 )
+from notification_templates import render_notification
 from pydantic import BaseModel, Field
 from routing import RoutingPreviewEvent, evaluate_routing
 from sqlalchemy import and_, func, or_, select
@@ -84,6 +85,15 @@ class DeliveryOperationsResponse(BaseModel):
     deliveries: list[DeliveryResponse]
     has_more: bool
     next_cursor: uuid.UUID | None
+
+
+class DeliveryPreviewResponse(BaseModel):
+    provider: str
+    template_version: str
+    subject: str
+    message: str
+    truncated: bool
+    character_count: int
 
 
 def _internal_audience(request: Request, event: dict[str, Any]) -> Audience:
@@ -549,6 +559,35 @@ async def get_delivery(
 ):
     row = await _owned_delivery(db, delivery_id, audience)
     return await _serialize_delivery(db, row, include_attempts=True)
+
+
+@router.get(
+    "/api/notify/deliveries/{delivery_id}/preview",
+    response_model=DeliveryPreviewResponse,
+)
+async def preview_delivery(
+    delivery_id: uuid.UUID,
+    audience: Audience = Depends(_read_audience),
+    db: AsyncSession = Depends(get_db),
+):
+    row = await _owned_delivery(db, delivery_id, audience)
+    event = await db.get(NotificationOutboxEvent, row.outbox_event_id)
+    if event is None:
+        raise HTTPException(404, "Notification event not found")
+    rendered = render_notification(
+        provider=row.provider,
+        event=event.event_payload,
+        fallback_subject=event.subject,
+        fallback_message=event.message,
+    )
+    return DeliveryPreviewResponse(
+        provider=row.provider,
+        template_version=rendered.template_version,
+        subject=rendered.subject,
+        message=rendered.message,
+        truncated=rendered.truncated,
+        character_count=len(rendered.message),
+    )
 
 
 @router.post(

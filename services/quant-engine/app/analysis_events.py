@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from app.analysis_modules import (
     AnalysisEvidence,
     NormalizedAnalysisEvent,
+    RecommendationDraft,
 )
 
 EVENT_SCHEMA_VERSION = "1.0.0"
@@ -77,6 +78,7 @@ class RecommendationEventData(BaseModel):
     asset_type: Literal["stock", "crypto"]
     horizon: str
     recommendation: dict[str, object]
+    rendering_context: RecommendationDraft | None = None
     evidence: list[dict[str, object]]
     lineage: dict[str, object]
 
@@ -202,6 +204,7 @@ def build_recommendation_event(
     event: NormalizedAnalysisEvent,
     evidence: list[AnalysisEvidence],
     lineage: dict[str, object],
+    recommendation: RecommendationDraft | None = None,
 ) -> RecommendationEventEnvelope:
     normalized_tenant_id = _normalized_tenant_id(tenant_id)
     payload = RecommendationEventPayload(
@@ -212,6 +215,7 @@ def build_recommendation_event(
             asset_type=event.asset_type,
             horizon=event.horizon,
             recommendation=event.recommendation,
+            rendering_context=recommendation,
             evidence=[
                 item.model_dump(mode="json")
                 for item in evidence

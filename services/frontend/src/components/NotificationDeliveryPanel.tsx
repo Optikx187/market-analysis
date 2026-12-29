@@ -3,8 +3,10 @@ import {
   apiErrorMessage,
   fetchNotificationDeliveries,
   fetchNotificationDelivery,
+  fetchNotificationDeliveryPreview,
   replayNotificationDelivery,
   type NotificationDelivery,
+  type NotificationDeliveryPreview,
   type NotificationDeliveryStatus,
 } from "@/lib/api";
 
@@ -40,6 +42,9 @@ export default function NotificationDeliveryPanel({
     Partial<Record<NotificationDeliveryStatus, number>>
   >({});
   const [selected, setSelected] = useState<NotificationDelivery | null>(null);
+  const [preview, setPreview] = useState<NotificationDeliveryPreview | null>(
+    null,
+  );
   const [hasMore, setHasMore] = useState(false);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -79,8 +84,15 @@ export default function NotificationDeliveryPanel({
   const openDetails = async (deliveryId: string) => {
     setPendingId(deliveryId);
     setMessage(null);
+    setSelected(null);
+    setPreview(null);
     try {
-      setSelected(await fetchNotificationDelivery(deliveryId));
+      const [detail, renderedPreview] = await Promise.all([
+        fetchNotificationDelivery(deliveryId),
+        fetchNotificationDeliveryPreview(deliveryId),
+      ]);
+      setSelected(detail);
+      setPreview(renderedPreview);
     } catch (error) {
       setMessage({
         type: "error",
@@ -292,7 +304,10 @@ export default function NotificationDeliveryPanel({
               )}
               <button
                 className="rounded bg-[var(--secondary)] px-3 py-1 text-xs"
-                onClick={() => setSelected(null)}
+                onClick={() => {
+                  setSelected(null);
+                  setPreview(null);
+                }}
                 type="button"
               >
                 Close
@@ -326,6 +341,20 @@ export default function NotificationDeliveryPanel({
                   )}
                 </div>
               ))}
+            </div>
+          )}
+          {preview && (
+            <div className="mt-3 rounded bg-[var(--background)] p-3">
+              <div className="text-xs font-medium">
+                {preview.provider} preview · {preview.template_version}
+                {preview.truncated ? " · shortened for provider limit" : ""}
+              </div>
+              <div className="mt-1 text-xs text-[var(--muted-foreground)]">
+                Subject: {preview.subject} · {preview.character_count} characters
+              </div>
+              <pre className="mt-2 whitespace-pre-wrap break-words font-sans text-xs">
+                {preview.message}
+              </pre>
             </div>
           )}
         </div>

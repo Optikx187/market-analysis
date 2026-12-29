@@ -243,7 +243,8 @@ the `SCANNER_*` settings documented in `.env.example`. See
 for the deterministic two-worker failover and 250-ticker baseline.
 See
 [`docs/operations/notification-delivery-worker.md`](docs/operations/notification-delivery-worker.md)
-for notification retry, receipt, dead-letter, replay, and recovery operations.
+for provider-safe recommendation previews, retry, receipt, dead-letter,
+replay, and recovery operations.
 
 ### Profile rollback
 

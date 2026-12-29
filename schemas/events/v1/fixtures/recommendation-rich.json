@@ -1,0 +1,121 @@
+{
+  "event_id": "018f0c8a-7b9d-7cc2-9b34-000000001101",
+  "event_type": "analysis.recommendation.generated",
+  "schema_version": "1.0.0",
+  "producer": {
+    "service": "quant-engine",
+    "version": "1.0.0"
+  },
+  "tenant_id": "00000000-0000-7000-8000-000000000001",
+  "audience": {
+    "tenant_id": "00000000-0000-7000-8000-000000000001",
+    "user_keys": [
+      "default"
+    ],
+    "route_keys": [
+      "analysis:current-signal-analysis"
+    ]
+  },
+  "severity": "notice",
+  "occurred_at": "2026-01-15T16:00:00Z",
+  "expires_at": "2026-01-16T16:00:00Z",
+  "deduplication_key": "analysis:template:AAPL:fixture-110",
+  "subject": {
+    "subject_type": "instrument",
+    "subject_id": "AAPL",
+    "symbol": "AAPL"
+  },
+  "deep_links": [
+    {
+      "label": "Open analysis",
+      "url": "/analysis/runs/018f0c8a-7b9d-7cc2-9b34-000000001101"
+    }
+  ],
+  "summary": {
+    "title": "AAPL BUY analysis",
+    "body": "Momentum and trend evidence support a bounded-risk setup.",
+    "disclaimer": "Research output only; not financial advice or an order."
+  },
+  "payload": {
+    "kind": "recommendation",
+    "schema_version": "1.0.0",
+    "data": {
+      "module_key": "current-signal-analysis",
+      "module_version": "1.1.0",
+      "ticker": "AAPL",
+      "asset_type": "stock",
+      "horizon": "swing",
+      "recommendation": {
+        "signal": {
+          "direction": "BUY",
+          "trigger_price": 200,
+          "stop_loss": 190,
+          "target_price": 230
+        }
+      },
+      "rendering_context": {
+        "schema_version": "1.0.0",
+        "strategy_version": "ema-rsi-atr-v1",
+        "action": "BUY",
+        "generated_at": "2026-01-15T16:00:00Z",
+        "expires_at": "2026-01-16T16:00:00Z",
+        "entry_zone": {
+          "low": 198,
+          "high": 202
+        },
+        "stop_loss": 190,
+        "targets": [
+          {
+            "price": 230,
+            "label": "Strategy target"
+          }
+        ],
+        "time_stop": "5 trading sessions",
+        "invalidation": "Invalidate below $190 or when the record expires.",
+        "calibrated_evidence": {
+          "status": "not-evaluated",
+          "sample_size": 0,
+          "claim": "No calibrated future-performance claim."
+        },
+        "regime": {
+          "classification": "bull trend"
+        },
+        "portfolio_impact": {
+          "recommended_size_usd": 5000
+        },
+        "rationale": "Momentum and trend evidence support a bounded-risk setup.",
+        "delivery_state": "not-routed",
+        "assumptions": {
+          "market_calendar": "XNYS regular trading sessions",
+          "holding_period": "5 trading sessions",
+          "estimated_round_trip_cost_bps": 10,
+          "minimum_median_dollar_volume": 1000000,
+          "liquidity_note": "Use limit orders."
+        }
+      },
+      "evidence": [
+        {
+          "evidence_type": "walk-forward",
+          "summary": "Out-of-sample Sharpe remained positive.",
+          "payload": {
+            "sample_size": 180
+          }
+        }
+      ],
+      "lineage": {
+        "source": "market-data-v2",
+        "data_as_of": "2026-01-15T15:59:00Z"
+      }
+    }
+  },
+  "metadata": {
+    "correlation_id": "template-fixture",
+    "causation_id": null,
+    "trace_id": "template-trace",
+    "tags": {
+      "environment": "sandbox"
+    },
+    "redacted_fields": []
+  },
+  "research_only": true
+}

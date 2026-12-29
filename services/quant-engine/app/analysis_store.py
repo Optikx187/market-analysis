@@ -619,6 +619,7 @@ class AnalysisStore:
             event=analysis_event,
             evidence=result.evidence,
             lineage=result.lineage,
+            recommendation=result.recommendation,
         )
         values = {
             "run_id": run_id,
