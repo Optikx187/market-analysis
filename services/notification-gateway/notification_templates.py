@@ -376,7 +376,7 @@ def _render_recommendation(
     )
     expires_at = _first_text(
         record.get("expires_at"),
-        event.get("expires_at"),
+        recommendation.get("expires_at"),
         limit=80,
     )
     lineage = _mapping(data.get("lineage"))

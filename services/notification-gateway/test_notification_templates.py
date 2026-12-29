@@ -130,6 +130,7 @@ def test_scanner_template_prefers_operator_edited_stop() -> None:
     assert "Stop $195.00" in rendered.message
     assert "Stop $190.00" not in rendered.message
     assert "Max planned loss $125.00" in rendered.message
+    assert "Valid until:" not in rendered.message
 
 
 def test_template_uses_latest_observed_data_time() -> None:
