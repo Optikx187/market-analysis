@@ -1,4 +1,5 @@
 import json
+import os
 import shutil
 import subprocess
 import unittest
@@ -9,7 +10,13 @@ ROOT = Path(__file__).resolve().parents[2]
 
 @unittest.skipUnless(shutil.which("docker"), "Docker is required")
 class DeploymentProfileTest(unittest.TestCase):
-    def render(self, profile: str, *, enable_profile: bool = False) -> dict:
+    def render(
+        self,
+        profile: str,
+        *,
+        enable_profile: bool = False,
+        environment: dict[str, str] | None = None,
+    ) -> dict:
         command = [
             "docker",
             "compose",
@@ -24,6 +31,7 @@ class DeploymentProfileTest(unittest.TestCase):
         result = subprocess.run(
             command,
             cwd=ROOT,
+            env={**os.environ, **(environment or {})},
             text=True,
             capture_output=True,
             check=False,
@@ -103,6 +111,22 @@ class DeploymentProfileTest(unittest.TestCase):
                 model["services"][name]["environment"]["DEPLOYMENT_PROFILE"],
                 "single-node",
             )
+
+    def test_notification_worker_uses_frontend_public_url(self) -> None:
+        model = self.render(
+            "single-node",
+            environment={
+                "PUBLIC_BASE_URL": "",
+                "FRONTEND_PORT": "3313",
+            },
+        )
+        services = model["services"]
+        gateway = services["notification-gateway"]["environment"]
+        worker = services["notification-delivery-worker"]["environment"]
+
+        self.assertEqual(worker["PUBLIC_BASE_URL"], gateway["PUBLIC_BASE_URL"])
+        self.assertEqual(worker["FRONTEND_PORT"], gateway["FRONTEND_PORT"])
+        self.assertEqual(worker["FRONTEND_PORT"], "3313")
 
     def test_sandbox_is_isolated_and_offline_safe(self) -> None:
         model = self.render("sandbox")
