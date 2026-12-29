@@ -116,7 +116,13 @@ def _absolute_links(event: dict[str, Any]) -> list[str]:
     return links
 
 
-def _entry_text(record: dict[str, Any], recommendation: dict[str, Any]) -> str:
+def _entry_text(
+    record: dict[str, Any],
+    recommendation: dict[str, Any],
+    action: str,
+) -> str:
+    if action not in {"BUY", "SELL"}:
+        return ""
     trade_plan = _mapping(recommendation.get("trade_plan"))
     zone = _first_mapping(
         record.get("entry_zone"),
@@ -356,7 +362,7 @@ def _render_recommendation(
         limit=600,
     )
     trade_plan = _mapping(recommendation.get("trade_plan"))
-    entry = _entry_text(record, recommendation)
+    entry = _entry_text(record, recommendation, action)
     stop = _price(
         trade_plan.get("stop_loss")
         or record.get("stop_loss")

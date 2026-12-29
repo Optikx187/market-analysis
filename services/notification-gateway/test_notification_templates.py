@@ -157,6 +157,21 @@ def test_template_uses_latest_observed_data_time() -> None:
     assert "Data: 2026-01-15T16:00:00Z" not in rendered.message
 
 
+def test_watch_template_does_not_restore_rejected_trigger_entry() -> None:
+    event = copy.deepcopy(_fixture()["event"])
+    context = event["payload"]["data"]["rendering_context"]
+    context["action"] = "WATCH"
+    context["entry_zone"] = None
+    recommendation = event["payload"]["data"]["recommendation"]
+    recommendation["signal"]["direction"] = "BUY"
+    recommendation["signal"]["trigger_price"] = 200
+
+    rendered = render_notification(provider="discord", event=event)
+
+    assert "AAPL · WATCH · swing" in rendered.message
+    assert "Entry " not in rendered.message
+
+
 def test_stored_v1_event_without_rich_record_remains_renderable(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
