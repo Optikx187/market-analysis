@@ -325,9 +325,11 @@ def _render_recommendation(
         summary.get("body"),
         limit=600,
     )
+    trade_plan = _mapping(recommendation.get("trade_plan"))
     entry = _entry_text(record, recommendation)
     stop = _price(
-        record.get("stop_loss")
+        trade_plan.get("stop_loss")
+        or record.get("stop_loss")
         or recommendation.get("stop_loss")
         or signal.get("stop_loss")
     )
@@ -359,7 +361,6 @@ def _render_recommendation(
         or signal.get("timeframe_agreement")
     )
     evidence = _evidence_text(record, data)
-    trade_plan = _mapping(recommendation.get("trade_plan"))
     invalidation = _first_text(
         record.get("invalidation"),
         recommendation.get("invalidation"),

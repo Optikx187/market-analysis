@@ -114,6 +114,24 @@ def test_template_normalizes_control_characters() -> None:
     assert "Why: Review this setup. Do not rush." in rendered.message
 
 
+def test_scanner_template_prefers_operator_edited_stop() -> None:
+    event = copy.deepcopy(_fixture()["event"])
+    del event["payload"]["data"]["rendering_context"]
+    recommendation = event["payload"]["data"]["recommendation"]
+    recommendation["trade_plan"] = {
+        "entry_zone": {"low": 198, "high": 202},
+        "stop_loss": 195,
+        "targets": [{"price": 225}],
+        "maximum_planned_loss_usd": 125,
+    }
+
+    rendered = render_notification(provider="discord", event=event)
+
+    assert "Stop $195.00" in rendered.message
+    assert "Stop $190.00" not in rendered.message
+    assert "Max planned loss $125.00" in rendered.message
+
+
 def test_stored_v1_event_without_rich_record_remains_renderable(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
